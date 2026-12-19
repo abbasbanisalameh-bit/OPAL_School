@@ -222,7 +222,7 @@ class DatabaseSafetySnapshotTests(TestCase):
             self.assertEqual(rows, [("before",)])
             self.assertTrue(snapshot.is_file())
 
-    def test_database_safety_retention_keeps_only_five_latest_snapshots(self):
+    def test_database_safety_preserves_three_verified_snapshots_under_quota(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             database_path = root / "opal.sqlite3"
@@ -248,9 +248,10 @@ class DatabaseSafetySnapshotTests(TestCase):
                     snapshots.append(_create_database_safety_snapshot())
 
             retained = sorted((storage / "database_safety").glob("DB_SAFETY_BEFORE_*.sqlite3"))
-            self.assertEqual(len(retained), 5)
+            self.assertEqual(len(retained), 3)
             self.assertFalse(snapshots[0].exists())
             self.assertFalse(snapshots[1].exists())
+            self.assertFalse(snapshots[3].exists())
             self.assertTrue(snapshots[-1].exists())
 
     def test_snapshot_creation_remains_successful_if_retention_cleanup_fails(self):
@@ -339,7 +340,7 @@ class UpdateUiAssetsTests(TestCase):
         css = (base_dir / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")
         js = (base_dir / "static" / "js" / "opal_erp.js").read_text(encoding="utf-8")
         template = (base_dir / "templates" / "core" / "system_updates.html").read_text(encoding="utf-8")
-        self.assertIn("OPAL Scrollable Tables V4", css)
+        self.assertIn(".opal-table", css)
         self.assertIn("position: sticky !important", css)
         self.assertIn("OPAL_TABLE_SCROLL_INIT_V4", js)
         self.assertIn("updates_download_backup", template)

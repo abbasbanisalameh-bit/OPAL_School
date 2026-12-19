@@ -327,9 +327,16 @@ def process_payment_webhook(raw_body: bytes, signature: str):
             event_id=event_id,
         )
     elif event_type in {"failed", "payment.failed", "payment_failed"}:
-        order.status = LearningPaymentOrder.Status.FAILED
-        order.failure_reason = str(payload.get("reason") or "رفضت بوابة الدفع العملية.")[:500]
-        order.save(update_fields=["status", "failure_reason", "updated_at"])
+        # Gateways can deliver notifications out of order. A late failure must
+        # never undo a paid order while leaving its active subscription behind.
+        if order.status not in {
+            LearningPaymentOrder.Status.PAID,
+            LearningPaymentOrder.Status.REFUNDED,
+            LearningPaymentOrder.Status.CANCELLED,
+        }:
+            order.status = LearningPaymentOrder.Status.FAILED
+            order.failure_reason = str(payload.get("reason") or "رفضت بوابة الدفع العملية.")[:500]
+            order.save(update_fields=["status", "failure_reason", "updated_at"])
     elif event_type in {"cancelled", "payment.cancelled", "canceled"}:
         order = cancel_payment_order(order, reason="ألغيت العملية لدى بوابة الدفع.")
     elif event_type in {"refunded", "payment.refunded", "refund.succeeded", "chargeback"}:
