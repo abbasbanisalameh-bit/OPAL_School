@@ -122,6 +122,13 @@ def _scope(user):
     return school_id, branch_id
 
 
+def _school_scope_error(user, school_id):
+    """Non-superusers must have an explicit school before reading ERP data."""
+    if not user.is_superuser and not school_id:
+        return _error("لا توجد مدرسة مرتبطة بالحساب.", status=403, code="school_scope_required")
+    return None
+
+
 def _current_year(user):
     AcademicYear = apps.get_model("core", "AcademicYear")
     school_id, _ = _scope(user)
@@ -143,6 +150,9 @@ def _module_required(module):
         def wrapped(request, *args, **kwargs):
             if module not in request.opal_mobile_modules:
                 return _error("لا يملك حسابك صلاحية هذه الوحدة في تطبيق النظام.", status=403, code="permission_denied")
+            scope_error = _school_scope_error(request.opal_mobile_user, _scope(request.opal_mobile_user)[0])
+            if scope_error:
+                return scope_error
             return view_func(request, *args, **kwargs)
 
         return wrapped
@@ -334,7 +344,12 @@ def api_dashboard(request):
     StudentInvoice = apps.get_model("accounting", "StudentInvoice")
     Announcement = apps.get_model("announcements", "Announcement")
 
+    scope_error = _school_scope_error(user, school_id)
+    if scope_error:
+        return scope_error
     students = Student.objects.filter(is_active=True)
+    if school_id:
+        students = students.filter(enrollments__grade__school_id=school_id, enrollments__status="active")
     if year is not None:
         students = students.filter(enrollments__academic_year=year, enrollments__status="active")
     if branch_id:
@@ -354,6 +369,9 @@ def api_dashboard(request):
     if year is not None:
         attendance = attendance.filter(academic_year=year)
         invoices = invoices.filter(academic_year=year)
+    if school_id:
+        attendance = attendance.filter(section__grade__school_id=school_id)
+        invoices = invoices.filter(Q(academic_year__school_id=school_id) | Q(academic_year__isnull=True, student__enrollments__grade__school_id=school_id)).distinct()
     if branch_id:
         attendance = attendance.filter(section__branch_id=branch_id)
         invoices = invoices.filter(student__enrollments__academic_year=year, student__enrollments__section__branch_id=branch_id)
@@ -404,7 +422,12 @@ def api_students(request):
     user = request.opal_mobile_user
     year = _current_year(user)
     school_id, branch_id = _scope(user)
+    scope_error = _school_scope_error(user, school_id)
+    if scope_error:
+        return scope_error
     qs = Student.objects.filter(is_active=True)
+    if school_id:
+        qs = qs.filter(enrollments__grade__school_id=school_id, enrollments__status="active")
     if year is not None:
         qs = qs.filter(enrollments__academic_year=year, enrollments__status="active")
     if branch_id:
@@ -487,6 +510,9 @@ def api_timetable(request):
     qs = TimetableEntry.objects.filter(is_active=True).select_related("section", "section__grade", "subject", "teacher", "time_slot")
     if year is not None:
         qs = qs.filter(academic_year=year)
+    school_id, _ = _scope(request.opal_mobile_user)
+    if school_id:
+        qs = qs.filter(section__grade__school_id=school_id)
     if branch_id:
         qs = qs.filter(section__branch_id=branch_id)
     teacher = getattr(request.opal_mobile_user, "teacher_profile", None)
@@ -523,6 +549,9 @@ def api_attendance(request):
     qs = Attendance.objects.filter(date=target_date).select_related("student", "grade", "section")
     if year is not None:
         qs = qs.filter(academic_year=year)
+    school_id, _ = _scope(request.opal_mobile_user)
+    if school_id:
+        qs = qs.filter(section__grade__school_id=school_id)
     if branch_id:
         qs = qs.filter(section__branch_id=branch_id)
     teacher = getattr(request.opal_mobile_user, "teacher_profile", None)
@@ -545,7 +574,13 @@ def api_finance(request):
     StudentInvoice = apps.get_model("accounting", "StudentInvoice")
     year = _current_year(request.opal_mobile_user)
     _, branch_id = _scope(request.opal_mobile_user)
+    school_id, branch_id = _scope(request.opal_mobile_user)
+    scope_error = _school_scope_error(request.opal_mobile_user, school_id)
+    if scope_error:
+        return scope_error
     qs = StudentInvoice.objects.exclude(status="cancelled").select_related("student", "fee_category").prefetch_related("payments")
+    if school_id:
+        qs = qs.filter(Q(academic_year__school_id=school_id) | Q(academic_year__isnull=True, student__enrollments__grade__school_id=school_id)).distinct()
     if year is not None:
         qs = qs.filter(academic_year=year)
     if branch_id and year is not None:
@@ -581,6 +616,9 @@ def api_exams(request):
     qs = Exam.objects.filter(is_active=True).select_related("grade", "section", "subject", "semester", "teacher_assignment", "teacher_assignment__teacher")
     if year is not None:
         qs = qs.filter(academic_year=year)
+    school_id, _ = _scope(request.opal_mobile_user)
+    if school_id:
+        qs = qs.filter(grade__school_id=school_id)
     if branch_id:
         qs = qs.filter(section__branch_id=branch_id)
     teacher = getattr(request.opal_mobile_user, "teacher_profile", None)
@@ -602,16 +640,19 @@ def api_documents(request):
     IssuedDocument = apps.get_model("documents", "IssuedDocument")
     year = _current_year(request.opal_mobile_user)
     school_id, branch_id = _scope(request.opal_mobile_user)
+    scope_error = _school_scope_error(request.opal_mobile_user, school_id)
+    if scope_error:
+        return scope_error
     qs = IssuedDocument.objects.select_related("student", "teacher", "guardian", "template")
-    if school_id and year is not None:
+    if school_id:
         qs = qs.filter(
-            Q(student__enrollments__academic_year=year)
+            Q(student__enrollments__grade__school_id=school_id, student__enrollments__status="active")
             | Q(teacher__school_id=school_id)
             | Q(guardian__school_id=school_id)
         ).distinct()
-    if branch_id and year is not None:
+    if branch_id:
         qs = qs.filter(
-            Q(student__enrollments__academic_year=year, student__enrollments__section__branch_id=branch_id)
+            Q(student__enrollments__section__branch_id=branch_id)
             | Q(teacher__branch_id=branch_id)
             | Q(guardian__school_id=school_id)
         ).distinct()

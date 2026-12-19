@@ -1,0 +1,21 @@
+name: Django checks
+on:
+  push:
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      OPAL_DEBUG: '1'
+      OPAL_ALLOWED_HOSTS: 'localhost,127.0.0.1,testserver'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check
+      - run: python manage.py makemigrations --check --dry-run
+      - run: python -m pytest core/test_media_access.py core/test_mobile_scope.py learning_platform/test_payment_webhook_ordering.py core/tests_security.py core/tests_system_updates.py core/test_update131_7_r133_media_delivery_contract.py core/test_update131_7_r134_media_production_bridge_contract.py -q --ds=config.settings_test_low_memory
+      - run: git diff --check

@@ -7,3 +7,4 @@ staticfiles/
 *.key
 __pycache__/
 *.pyc
+.venv/

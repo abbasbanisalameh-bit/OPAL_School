@@ -4,10 +4,9 @@ from django.contrib.auth.views import LoginView
 from django.urls import include, path, re_path
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.static import serve
 from django.views.generic import RedirectView
-from django.contrib.auth.decorators import login_required
 from core import views as core_views
+from core.media_access import protected_media
 from config.url_groups import CORE_URLPATTERNS, PRIMARY_URLPATTERNS, SCHOOL_URLPATTERNS
 
 
@@ -56,12 +55,11 @@ if settings.OPAL_ENABLE_DEVELOPMENT_CENTER:
 #
 # django.conf.urls.static.static() intentionally returns no route when
 # DEBUG=False, so it cannot be used as the production media bridge here.
-# OPAL serves uploaded media through Django itself and keeps the endpoint
-# authenticated so school/student/teacher/driver images are not public.
+# OPAL serves uploaded media through Django itself. Each file is authorized
+# against its canonical record and the requester's school/role before serving.
 urlpatterns += [
     re_path(
         r"^media/(?P<path>.*)$",
-        login_required(serve),
-        {"document_root": settings.MEDIA_ROOT},
+        protected_media,
     ),
 ]
