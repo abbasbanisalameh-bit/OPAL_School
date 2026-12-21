@@ -90,10 +90,13 @@ def main() -> int:
         "release_manifest",
         manifest.get("version") == UPDATE
         and manifest.get("version_name") == release_name
-        and manifest.get("code_only") is True
+        and manifest.get("code_only") is False
+        and manifest.get("database_changes") is True
+        and manifest.get("model_changes") is True
+        and manifest.get("migration_changes") is True
         and isinstance(manifest.get("package_revision"), int)
         and manifest.get("package_revision") >= MIN_PACKAGE_REVISION,
-        "OPAL_UPDATE_MANIFEST.json must match the source release name and identify a code-only verified package at revision 31 or later.",
+        "OPAL_UPDATE_MANIFEST.json must match the source identity and declare the required schema migration at revision 31 or later.",
         path="OPAL_UPDATE_MANIFEST.json",
     )
     require_file("INSTALL_OPAL_UPDATE_131_7_R4_1_FEE_BALANCES_CONTRACT_FIX_AR.md")
@@ -255,20 +258,27 @@ def main() -> int:
     require_file("OPAL_CSS_AUTHORITY_CONTRACT_AR.md")
 
     # R125: one local stylesheet, no template style authority, no legacy theme-mode classes.
-    local_css = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.css") if ".git" not in p.parts)
-    html_files = sorted(root.rglob("*.html"))
+    local_css = sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("*.css")
+        if not ({".git", ".venv"} & set(p.relative_to(root).parts))
+    )
+    html_files = sorted(
+        p for p in root.rglob("*.html")
+        if not ({".git", ".venv"} & set(p.relative_to(root).parts))
+    )
     css_authority_violations = []
     for html_path in html_files:
         html = read(root, html_path.relative_to(root).as_posix())
         if re.search(r"<style\b", html, re.I) or "block extra_css" in html or "block extra_head" in html:
             css_authority_violations.append(str(html_path.relative_to(root)))
         for link in re.findall(r"<link[^>]+rel=[\"']stylesheet[\"'][^>]*>", html, re.I):
-            if "cdn.jsdelivr.net" in link or "unpkg.com/leaflet" in link:
-                continue
-            if "static/css/opal_theme_system.css" not in link:
+            if re.search(r"(?:https?:)?//", link, re.I) or "css/opal_theme_system.css" not in link:
                 css_authority_violations.append(f"{html_path.relative_to(root)}: non-authority stylesheet")
     mode_violations = []
-    for source_path in list(root.rglob("*.html")) + list(root.rglob("*.js")):
+    for source_path in list(html_files) + [
+        path for path in root.rglob("*.js")
+        if not ({".git", ".venv"} & set(path.relative_to(root).parts))
+    ]:
         source_text = read(root, source_path.relative_to(root).as_posix())
         if re.search(r"opal-(?:dark|green|light)-mode", source_text):
             mode_violations.append(str(source_path.relative_to(root)))
@@ -938,7 +948,8 @@ def main() -> int:
             "exam__academic_year=academic_year",
             "finance_data_available", "academic_data_available", "no_recent_payment_total",
         ))
-        and "feedback_total = participation_qs.count()" in satisfaction_service
+        and "aggregate = base.aggregate(**aggregate_fields)" in satisfaction_service
+        and '"feedback_total": Count("id", filter=participation_q, distinct=True)' in satisfaction_service
         and "both_positive / paired_total" in satisfaction_service
         and "def monthly_teacher_evaluation_snapshot(today=None, school=None):" in teacher_eval_service
         and "بيانات مباشرة من السجلات المعتمدة" in dashboard_template
@@ -1257,7 +1268,10 @@ def main() -> int:
     require_file("OPAL_UPDATE_131_7_R24_CHANGED_FILES.txt")
     add_check(
         "learning_r24_migration_identity_ordering",
-        'existing_revision > MANIFEST["package_revision"]' in learning_r21_migration_r24
+        "from core.release_identity_migrations import manifest_is_newer" in learning_r21_migration_r24
+        and "if manifest_is_newer(current_manifest, MANIFEST):" in learning_r21_migration_r24
+        and "from core.release_identity_migrations import manifest_is_newer" in release_identity_migration_r24
+        and "if manifest_is_newer(current_manifest, MANIFEST):" in release_identity_migration_r24
         and '("learning_platform", "0007_r21_runtime_validation_fixes")' in release_identity_migration_r24
         and "finalize_release_identity" in release_identity_migration_r24
         and "MigrationIdentityOrderingFixContractTests" in release_identity_contract_r24,
@@ -1278,7 +1292,8 @@ def main() -> int:
         "learning_r25_core_test_stability",
         "TemporaryDirectory(ignore_cleanup_errors=True)" in core_tests_r25
         and 'self.assertIn("0001_initial.py", migration_names)' in learning_r14_contract_r25
-        and 'existing_revision > MANIFEST["package_revision"]' in release_identity_migration_r25
+        and "from core.release_identity_migrations import manifest_is_newer" in release_identity_migration_r25
+        and "if manifest_is_newer(current_manifest, MANIFEST):" in release_identity_migration_r25
         and "CoreTestStabilityLegacyContractTests" in core_test_contract_r25,
         "R25 must stabilize filesystem-heavy core tests and replace stale migration-count assumptions.",
         path="core/tests_system_updates.py",

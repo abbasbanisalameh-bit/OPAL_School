@@ -45,27 +45,19 @@ class Update120UnifiedUxContractTests(SimpleTestCase):
     def test_executive_kpis_link_only_to_canonical_gateways(self):
         source = DASHBOARD_TEMPLATE.read_text(encoding="utf-8")
         self.assertNotIn("data-opal-card-link", source)
-        anchors = re.findall(r'<a\b[^>]*class="[^"]*\bopal-kpi-[^"]*"[^>]*>', source)
-        self.assertEqual(len(anchors), 6)
-        for route in (
-            "students:student_list",
-            "academics:academic_structure",
-            "accounting:dashboard",
-        ):
-            self.assertIn("{% url '" + route + "' %}", source)
-        for direct_operation in (
-            "teachers:dashboard",
-            "attendance_v2:dashboard",
-            "exams:exam_dashboard",
-            "admissions:fee_payment_create",
-        ):
-            if 'class="opal-manager-quick-row"' in source:
-                kpi_start = source.index('class="opal-manager-quick-row"')
-                kpi_end = source.index("</nav>", kpi_start)
-            else:
-                kpi_start = source.index('class="dashboard-grid opal-executive-kpis"')
-                kpi_end = source.index("</section>", kpi_start)
-            self.assertNotIn(direct_operation, source[kpi_start:kpi_end])
+        anchors = re.findall(r'<a\b[^>]*class="[^"]*\bopal-dashboard-kpi\b[^"]*"[^>]*>', source)
+        self.assertEqual(len(anchors), 4)
+        expected = {
+            "kpi-fees": ("accounting:dashboard", "#fee-summary"),
+            "kpi-students": ("students:student_list", "#student-list"),
+            "kpi-attendance": ("dashboard:attendance_detail", ""),
+            "kpi-teachers": ("teachers:dashboard", ""),
+        }
+        for css_class, (route, fragment) in expected.items():
+            anchor = next((item for item in anchors if css_class in item), "")
+            self.assertTrue(anchor, css_class)
+            self.assertIn("{% url '" + route + "' %}", anchor)
+            self.assertIn(fragment, anchor)
         self.assertIn("{% url 'enterprise_ops:feedback_list' %}", source)
         self.assertNotIn("{% url 'enterprise_ops:workflow_list' %}", source)
         workflow_catalog = (ROOT / "core" / "workflow_catalog.py").read_text(encoding="utf-8")

@@ -1,8 +1,11 @@
+from datetime import date
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from core.models import School
+from attendance_v2.models import Attendance
+from core.models import AcademicYear, School
 from students.models import Student
 
 from .models import Family, FamilyStudent

@@ -39,6 +39,46 @@ class R34MobileSchoolSSOTests(TestCase):
         student = Student.objects.create(student_number="R34-S1", full_name="عمر أحمد خالد", guardian_name=family.guardian_name, grade="", section="")
         Enrollment.objects.create(student=student, academic_year=self.year, grade=self.grade, section=self.section, status="active")
         FamilyStudent.objects.create(family=family, student=student)
+
+        external_school = School.objects.create(name="مدرسة R34 خارجية")
+        external_branch = Branch.objects.create(school=external_school, name="فرع خارجي")
+        external_year = AcademicYear.objects.create(
+            school=external_school,
+            name="2026/2027 خارجية",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            midyear_break_start=date(2027, 1, 15),
+            midyear_break_end=date(2027, 1, 31),
+            is_current=True,
+        )
+        external_grade = Grade.objects.create(school=external_school, name="صف خارجي", order=1)
+        external_section = Section.objects.create(
+            academic_year=external_year,
+            branch=external_branch,
+            grade=external_grade,
+            name="أ",
+            capacity=30,
+        )
+        external_student = Student.objects.create(
+            student_number="R34-EXTERNAL-1",
+            full_name="طالب مدرسة خارجية",
+            grade=external_grade.name,
+            is_active=True,
+        )
+        Enrollment.objects.create(
+            student=external_student,
+            academic_year=external_year,
+            grade=external_grade,
+            section=external_section,
+            status="active",
+        )
+        FamilyStudent.objects.create(family=family, student=external_student)
+        LearningAccessSettings.objects.create(
+            school=external_school,
+            parent_default_enabled=True,
+            teacher_sso_enabled=True,
+        )
+
         response = self.client.post(
             reverse("learning_platform:api_school_login"),
             data=json.dumps({"username": "guardian-r34", "password": "Secret@123", "device_name": "Android Test"}),
@@ -50,6 +90,7 @@ class R34MobileSchoolSSOTests(TestCase):
         self.assertEqual(len(body["profiles"]), 1)
         profile = body["profiles"][0]
         self.assertEqual(profile["profile"]["student_id"], student.pk)
+        self.assertNotEqual(profile["profile"]["student_id"], external_student.pk)
         self.assertTrue(profile["account"]["is_school_managed"])
         self.assertTrue(profile["token"])
 

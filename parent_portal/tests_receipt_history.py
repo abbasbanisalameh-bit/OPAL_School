@@ -70,6 +70,30 @@ class GuardianReceiptHistoryTests(TestCase):
             {"الطالب الأول", "الطالب الثاني"},
         )
 
+    def test_receipt_history_excludes_family_payments_from_another_school(self):
+        foreign_payment = FeePayment.objects.create(
+            school=School.objects.create(name="مدرسة أخرى"),
+            receipt_number="FOREIGN-FEE-100",
+            scope="single",
+            main_student=self.first,
+            total_amount=Decimal("25.00"),
+            total_due_before=Decimal("25.00"),
+            total_due_after=Decimal("0.00"),
+            created_by=self.cashier,
+        )
+        FeePaymentAllocation.objects.create(
+            fee_payment=foreign_payment,
+            student=self.first,
+            amount=Decimal("25.00"),
+        )
+
+        history = build_guardian_receipt_history([self.first], school=self.school)
+
+        self.assertNotIn(
+            "FOREIGN-FEE-100",
+            {item["receipt_number"] for item in history},
+        )
+
     def test_receipt_component_is_read_only_without_open_or_print_links(self):
         html = render_to_string(
             "parent_portal/_guardian_receipt_history.html",

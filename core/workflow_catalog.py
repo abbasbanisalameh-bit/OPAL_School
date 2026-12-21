@@ -47,6 +47,8 @@ def _op(
     query="",
     fragment="",
     superuser_only=False,
+    platform_manager_only=False,
+    schoolwide_only=False,
     staff_only=False,
     order=100,
 ):
@@ -63,6 +65,8 @@ def _op(
         "query": query,
         "fragment": fragment,
         "superuser_only": superuser_only,
+        "platform_manager_only": platform_manager_only,
+        "schoolwide_only": schoolwide_only,
         "staff_only": staff_only,
         "order": order,
     }
@@ -73,15 +77,15 @@ def _op(
 OPERATIONS = [
     _op("transport-dashboard", "settings", "المواصلات", "transport:transport-dashboard", "المسارات والسائقون والطلاب والتتبع.", roles=(MANAGEMENT, DRIVER, PARENT), icon="bus-front-fill", keywords="مواصلات حافلة سائق رحلة موقع تتبع", order=25),
     _op("operations-center", "overview", "دليل العمليات الموحد", "core:operations_center", "دليل مختصر لإجراءات النظام ومساراتها.", icon="signpost-split-fill", keywords="دليل خريطة بحث عمليات", order=1),
-    _op("executive-dashboard", "overview", "الرئيسية", "dashboard:home", "مؤشرات الإدارة والمتابعة.", icon="grid-1x2-fill", keywords="لوحة مدير مؤشرات رضا", order=2),
-    _op("learning-platform", "overview", "منصة أوبال التعليمية", "learning_platform:manager_dashboard", "إدارة المنصة التعليمية من النظام الموحد.", icon="play-btn-fill", keywords="منصة تعلم دورات اشتراكات", order=3),
+    _op("executive-dashboard", "overview", "الرئيسية", "dashboard:home", "مؤشرات الإدارة والمتابعة.", icon="grid-1x2-fill", keywords="لوحة مدير مؤشرات رضا", schoolwide_only=True, order=2),
+    _op("learning-platform", "overview", "منصة أوبال التعليمية", "learning_platform:manager_dashboard", "إدارة المنصة التعليمية من النظام الموحد.", icon="play-btn-fill", keywords="منصة تعلم دورات اشتراكات", platform_manager_only=True, order=3),
 
     _op("student-list", "students", "الطلبة", "students:student_list", "قائمة الطلاب وبطاقة الطالب 360.", icon="people-fill", keywords="طلاب طالب 360 ملف", order=10),
     _op("student-registration", "students", "تسجيل طالب", "admissions:direct_registration", "المسار الوحيد لإنشاء طالب جديد وربطه بالقيد والرسوم وولي الأمر.", icon="person-plus-fill", keywords="تسجيل قبول طالب جديد", order=11),
     _op("student-register", "students", "سجل الطلبة", "admissions:admission_list", "سجل عمليات التسجيل والإيصالات المرتبطة بها.", icon="card-checklist", keywords="سجل التسجيل الطلبة", order=13),
     _op("families", "students", "أولياء الأمور", "parent_portal:family_management", "إدارة الأسرة والحساب والأبناء وكشف الأسرة من مكان واحد.", icon="person-vcard-fill", keywords="ولي أمر أسرة إخوة حساب", order=14),
     _op("student-lifecycle", "students", "حركة الطلاب الفردية", "academics:lifecycle_list", "النقل والانسحاب وإعادة القيد والحركات الفردية مع سجل تدقيق.", icon="arrow-repeat", keywords="نقل انسحاب إعادة قيد", order=15),
-    _op("registration-settings", "settings", "إعدادات التسجيل", "core:system_settings", "إعدادات التسجيل والخصومات والسياسات داخل إعدادات النظام الموحدة.", icon="sliders", keywords="إعداد تسجيل خصم رسوم", query="section=registration", fragment="registration-settings", order=16),
+    _op("registration-settings", "settings", "إعدادات التسجيل", "core:system_settings", "إعدادات التسجيل والخصومات والسياسات داخل إعدادات النظام الموحدة.", icon="sliders", keywords="إعداد تسجيل خصم رسوم", query="section=registration", fragment="registration-settings", schoolwide_only=True, order=16),
 
     _op("academic-structure", "academics", "الصفوف والشعب", "academics:academic_structure", "الصفوف والشعب والأعوام والخطة الدراسية.", icon="diagram-3-fill", keywords="صفوف شعب رسوم هيكل", order=20),
     _op("academic-years", "academics", "الأعوام الدراسية", "academics:academic_year_list", "إنشاء العام وتنشيطه وإغلاقه وفق دورة أكاديمية واحدة.", icon="calendar-range-fill", keywords="عام أكاديمي إغلاق", order=21),
@@ -114,13 +118,13 @@ OPERATIONS = [
     _op("permissions", "settings", "مصفوفة الصلاحيات", "enterprise_ops:permission_matrix", "إدارة صلاحيات الأدوار من الشاشة الرسمية الوحيدة.", icon="person-lock", keywords="صلاحية دور", superuser_only=True, order=56),
 
     _op("documents", "documents", "الوثائق", "documents:document_list", "الوثائق والتقارير وسجل العمليات.", icon="file-earmark-text-fill", keywords="وثيقة شهادة كتاب", order=60),
-    _op("document-templates", "documents", "قوالب الوثائق", "documents:template_list", "إدارة القوالب والنصوص الافتراضية دون تغيير الوثائق السابقة.", icon="file-earmark-richtext-fill", keywords="قالب وثيقة", order=61),
-    _op("document-settings", "documents", "إعدادات الوثائق", "documents:settings", "التوقيع والختم وبيانات المدير على الوثائق.", icon="pen-fill", keywords="توقيع ختم", order=62),
+    _op("document-templates", "documents", "قوالب الوثائق", "documents:template_list", "إدارة القوالب والنصوص العامة دون تغيير الوثائق السابقة.", icon="file-earmark-richtext-fill", keywords="قالب وثيقة", superuser_only=True, order=61),
+    _op("document-settings", "documents", "إعدادات الوثائق", "documents:settings", "التوقيع والختم وبيانات المدير على الوثائق.", icon="pen-fill", keywords="توقيع ختم", schoolwide_only=True, order=62),
     _op("reports", "documents", "مركز التقارير", "enterprise_ops:report_center", "التقارير الإدارية الموحدة والتصدير حسب الصلاحيات المعتمدة.", icon="file-earmark-bar-graph-fill", keywords="تقرير تصدير", order=63),
     _op("audit-log", "documents", "سجل العمليات", "enterprise_ops:audit_log", "تتبع العمليات الإدارية وسجل التدقيق العام.", icon="shield-check", keywords="سجل تدقيق عمليات", order=64),
 
-    _op("system-settings",  "settings", "إعدادات النظام", "core:system_settings", "إعدادات المدرسة والصلاحيات والتشغيل.", icon="gear-fill", keywords="إعدادات مدرسة شعار", order=70),
-    _op("branches", "settings", "فروع المدرسة", "core:branch_list", "إدارة الفروع وتحديد الفرع الرئيسي.", icon="building-fill", keywords="فرع مدرسة", order=71),
+    _op("system-settings",  "settings", "إعدادات النظام", "core:system_settings", "إعدادات المدرسة والصلاحيات والتشغيل.", icon="gear-fill", keywords="إعدادات مدرسة شعار", schoolwide_only=True, order=70),
+    _op("branches", "settings", "فروع المدرسة", "core:branch_list", "إدارة الفروع وتحديد الفرع الرئيسي.", icon="building-fill", keywords="فرع مدرسة", schoolwide_only=True, order=71),
     _op("integrity", "settings", "سلامة البيانات", "core:integrity_center", "كشف التعارضات وإصلاح الحالات الآمنة فقط.", icon="shield-fill-check", keywords="سلامة بيانات تعارض تكرار", superuser_only=True, order=72),
     _op("system-updates", "settings", "تحديثات النظام", "core:system_updates", "النسخ الاحتياطية ورفع التحديث والاستعادة وإعادة التحميل.", icon="arrow-repeat", keywords="تحديث نسخة احتياطية استعادة", superuser_only=True, order=73),
     _op("openemis", "settings", "تكامل OpenEMIS", "openemis:settings", "إعداد الربط واختبار الاتصال؛ النظام الوزاري تكامل وليس مصدر OPAL الداخلي.", icon="cloud-arrow-up-fill", keywords="وزارة OpenEMIS مزامنة", optional="openemis", staff_only=True, order=74),
@@ -194,6 +198,20 @@ def get_operations_for_user(user):
             continue
         if definition.get("superuser_only") and not getattr(user, "is_superuser", False):
             continue
+        if definition.get("platform_manager_only"):
+            from accounts.workflow import is_platform_manager
+
+            if not is_platform_manager(user):
+                continue
+        if definition.get("schoolwide_only"):
+            from django.core.exceptions import PermissionDenied
+            from student_support.services import support_access_scope
+
+            try:
+                if not support_access_scope(user).is_schoolwide:
+                    continue
+            except PermissionDenied:
+                continue
         if definition.get("staff_only") and not (
             getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)
         ):

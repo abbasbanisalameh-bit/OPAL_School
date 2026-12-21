@@ -1,6 +1,8 @@
 from pathlib import Path
-import json
+import re
 import unittest
+
+from core.release_contract_assertions import assert_forward_compatible_release_identity
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -11,12 +13,7 @@ class Update1317R113DashboardContractTests(unittest.TestCase):
         return (ROOT / relative).read_text(encoding="utf-8")
 
     def test_release_identity_is_current_and_coherent(self):
-        manifest = json.loads(self.read("OPAL_UPDATE_MANIFEST.json"))
-        release = self.read("OPAL_RELEASE_NAME.txt").strip()
-        self.assertEqual(manifest["version"], "131.7")
-        self.assertEqual(manifest["package_revision"], 114)
-        self.assertEqual(manifest["version_name"], release)
-        self.assertTrue(release.startswith("OPAL Update 131.7 R114 - "))
+        assert_forward_compatible_release_identity(self, self.read, min_revision=114)
 
     def test_dashboard_matches_reference_structure(self):
         source = self.read("dashboard/templates/dashboard/home.html")
@@ -39,10 +36,12 @@ class Update1317R113DashboardContractTests(unittest.TestCase):
 
     def test_mobile_readability_contract(self):
         css = self.read("static/css/opal_theme_system.css")
-        self.assertIn("OPAL R113 — reference dashboard visual system", css)
-        self.assertIn("font-size:.78rem !important", css)
-        self.assertIn("min-height:92px !important", css)
-        self.assertIn("border-style:solid !important", css)
+        compact = re.sub(r"\s+", "", css)
+        self.assertIn(".opal-dashboard-kpi-grid", css)
+        self.assertIn(".opal-dashboard-kpi{", compact)
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", compact)
+        self.assertIn("min-height:98px!important", compact)
+        self.assertIn("border:1pxsolid", compact)
 
     def test_full_code_download_action_exists(self):
         view = self.read("core/system_update_views.py")

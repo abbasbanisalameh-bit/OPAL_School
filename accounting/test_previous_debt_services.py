@@ -95,6 +95,98 @@ class PreviousDebtServicesTests(TestCase):
             due_date=date(2027, 5, 1),
         )
 
+    def test_snapshot_uses_explicit_school_when_academic_year_belongs_elsewhere(self):
+        other_school = School.objects.create(name="مدرسة حالية أخرى", is_active=True)
+        other_year = AcademicYear.objects.create(
+            school=other_school,
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            is_current=True,
+        )
+        StudentInvoice.objects.create(
+            student=self.student,
+            academic_year=other_year,
+            fee_category=self.category,
+            amount=Decimal("900.00"),
+            due_date=date(2027, 5, 1),
+        )
+
+        snapshot = student_previous_debt_snapshot(
+            self.student,
+            academic_year=other_year,
+            school=self.school,
+        )
+
+        self.assertEqual(snapshot["current_year"].pk, self.current.pk)
+        self.assertEqual(snapshot["total"], Decimal("950.00"))
+        self.assertNotIn(other_year.pk, {row["academic_year"].pk for row in snapshot["rows"]})
+
+    def test_previous_debt_payment_rejects_a_year_outside_explicit_school_scope(self):
+        other_school = School.objects.create(name="مدرسة دفعة خارجية")
+        other_year = AcademicYear.objects.create(
+            school=other_school,
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            is_current=True,
+        )
+
+        with self.assertRaisesMessage(ValidationError, "العام الدراسي لا يتبع المدرسة المحددة"):
+            create_previous_debt_payment(
+                student=self.student,
+                amount=Decimal("100.00"),
+                user=self.user,
+                payment_method="cash",
+                operation_token=uuid.uuid4(),
+                academic_year=other_year,
+                school=self.school,
+            )
+
+        self.assertFalse(FeePayment.objects.exists())
+        self.assertEqual(self.old_invoice.remaining, Decimal("750.00"))
+
+    def test_missing_school_current_year_never_falls_back_to_another_school(self):
+        other_school = School.objects.create(name="مدرسة عام بديل", is_active=True)
+        other_year = AcademicYear.objects.create(
+            school=other_school,
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            is_current=True,
+        )
+        self.current.is_closed = True
+        self.current.is_current = False
+        self.current.save(update_fields=["is_closed", "is_current"])
+        other_grade = Grade.objects.create(school=other_school, name="صف المدرسة البديلة", order=1)
+        Enrollment.objects.create(
+            student=self.student,
+            academic_year=other_year,
+            grade=other_grade,
+            status="active",
+        )
+        StudentInvoice.objects.create(
+            student=self.student,
+            academic_year=other_year,
+            fee_category=self.category,
+            amount=Decimal("900.00"),
+            due_date=date(2027, 5, 1),
+        )
+
+        snapshot = student_previous_debt_snapshot(self.student, school=self.school)
+        self.assertIsNone(snapshot["current_year"])
+        self.assertEqual(snapshot["total"], Decimal("0.00"))
+        with self.assertRaisesMessage(ValidationError, "لا يوجد عام دراسي حالي"):
+            create_previous_debt_payment(
+                student=self.student,
+                amount=Decimal("100.00"),
+                user=self.user,
+                payment_method="cash",
+                operation_token=uuid.uuid4(),
+                school=self.school,
+            )
+        self.assertFalse(FeePayment.objects.exists())
+
     def test_snapshot_uses_only_older_year_invoices_and_historical_grade(self):
         snapshot = student_previous_debt_snapshot(self.student, academic_year=self.current)
         self.assertTrue(snapshot["has_debt"])
@@ -158,6 +250,92 @@ class PreviousDebtServicesTests(TestCase):
         self.assertTrue(breakdown["is_previous_debt"])
         self.assertEqual([row["academic_year"] for row in breakdown["rows"]], [self.oldest, self.old])
 
+    def test_operation_token_cannot_return_a_payment_from_another_school(self):
+        token = uuid.uuid4()
+        create_previous_debt_payment(
+            student=self.student,
+            amount=Decimal("100.00"),
+            user=self.user,
+            payment_method="cash",
+            operation_token=token,
+            academic_year=self.current,
+        )
+        other_school = School.objects.create(name="مدرسة أخرى", is_active=True)
+        other_year = AcademicYear.objects.create(
+            school=other_school,
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            is_current=True,
+        )
+
+        with self.assertRaisesMessage(ValidationError, "معرف العملية مستخدم في مدرسة أخرى"):
+            create_previous_debt_payment(
+                student=self.student,
+                amount=Decimal("100.00"),
+                user=self.user,
+                payment_method="cash",
+                operation_token=token,
+                academic_year=other_year,
+            )
+
+    def test_operation_token_cannot_be_replayed_for_another_student_in_the_same_school(self):
+        token = uuid.uuid4()
+        original = create_previous_debt_payment(
+            student=self.student,
+            amount=Decimal("100.00"),
+            user=self.user,
+            payment_method="cash",
+            operation_token=token,
+            academic_year=self.current,
+        )
+        retry = create_previous_debt_payment(
+            student=self.student,
+            amount=Decimal("100.00"),
+            user=self.user,
+            payment_method="cash",
+            operation_token=token,
+            academic_year=self.current,
+        )
+        self.assertEqual(retry.pk, original.pk)
+        for changed_amount, changed_method in (
+            (Decimal("101.00"), "cash"),
+            (Decimal("100.00"), "card"),
+        ):
+            with self.subTest(amount=changed_amount, method=changed_method):
+                with self.assertRaises(ValidationError):
+                    create_previous_debt_payment(
+                        student=self.student,
+                        amount=changed_amount,
+                        user=self.user,
+                        payment_method=changed_method,
+                        operation_token=token,
+                        academic_year=self.current,
+                    )
+
+        other_student = Student.objects.create(
+            student_number="DEBT-2",
+            full_name="طالب آخر في المدرسة نفسها",
+            grade=self.grade_one.name,
+        )
+        StudentInvoice.objects.create(
+            student=other_student,
+            academic_year=self.old,
+            fee_category=self.category,
+            amount=Decimal("500.00"),
+            due_date=date(2026, 5, 1),
+        )
+        with self.assertRaisesMessage(ValidationError, "معرف العملية مستخدم لدفعة أخرى"):
+            create_previous_debt_payment(
+                student=other_student,
+                amount=Decimal("100.00"),
+                user=self.user,
+                payment_method="cash",
+                operation_token=token,
+                academic_year=self.current,
+            )
+        self.assertEqual(FeePayment.objects.filter(operation_token=token).count(), 1)
+
     def test_old_receipt_is_not_mislabelled_without_previous_debt_marker(self):
         payment = create_previous_debt_payment(
             student=self.student,
@@ -202,6 +380,37 @@ class PreviousDebtServicesTests(TestCase):
         self.assertEqual(summary["total"], Decimal("950.00"))
         self.assertEqual(summary["guardians_count"], 1)
         self.assertEqual(summary["students_count"], 1)
+
+    def test_guardian_report_does_not_attach_family_owned_by_another_school(self):
+        other_school = School.objects.create(name="مدرسة ولي آخر", is_active=True)
+        foreign_family = Family.objects.create(
+            school=other_school,
+            guardian_name="بيانات خاصة بمدرسة أخرى",
+            phone="0799999999",
+        )
+        foreign_linked_student = Student.objects.create(
+            student_number="DEBT-FOREIGN-FAMILY",
+            full_name="طالب مرتبط بولي من مدرسة أخرى",
+            guardian_name="ولي محلي غير معروف",
+        )
+        StudentInvoice.objects.create(
+            student=foreign_linked_student,
+            academic_year=self.old,
+            fee_category=self.category,
+            amount=Decimal("250.00"),
+            due_date=date(2026, 5, 1),
+        )
+        FamilyStudent.objects.create(family=foreign_family, student=foreign_linked_student)
+
+        report = previous_debt_guardian_report(school=self.school)
+        row = next(
+            item for item in report["rows"]
+            if any(child["student"].pk == foreign_linked_student.pk for child in item["children"])
+        )
+        self.assertIsNone(row["family"])
+        self.assertEqual(row["guardian_name"], "ولي محلي غير معروف")
+        self.assertNotIn("بيانات خاصة بمدرسة أخرى", row["guardian_name"])
+        self.assertNotIn("0799999999", row["phone"])
 
     def test_guardian_report_groups_children_and_receipt_remaining(self):
         payment = create_previous_debt_payment(

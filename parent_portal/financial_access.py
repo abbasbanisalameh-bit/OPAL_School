@@ -6,9 +6,16 @@ from accounting.models import StudentInvoice
 
 
 def family_outstanding_balance(family):
+    # A legacy family without an owning school cannot safely aggregate a
+    # child's invoices across potentially unrelated school tenants.
+    if family is None or family.school_id is None:
+        return Decimal("0.00")
     student_ids = family.children.filter(is_active=True).values_list("student_id", flat=True)
+    invoices = StudentInvoice.objects.filter(student_id__in=student_ids)
+    if family.school_id is not None:
+        invoices = invoices.filter(academic_year__school_id=family.school_id)
     invoices = (
-        StudentInvoice.objects.filter(student_id__in=student_ids)
+        invoices
         .exclude(status="cancelled")
         .exclude(carry_forward_record__source_invoices__isnull=False)
         .distinct()

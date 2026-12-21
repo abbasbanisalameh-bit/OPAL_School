@@ -1153,7 +1153,10 @@ def _patch_system_settings_template(path: Path) -> None:
     token = "{% block content %}"
     if token not in content:
         raise SystemUpdateError("تعذر إضافة رابط مركز التحديثات إلى صفحة الإعدادات.")
-    content = content.replace(token, token + card, 1)
+    # Keep the compatibility entry point, but do not create a second link when
+    # the settings template already has the single canonical system-updates action.
+    if "{% url 'core:system_updates' %}" not in content:
+        content = content.replace(token, token + card, 1)
     path.write_text(content, encoding="utf-8")
 
 

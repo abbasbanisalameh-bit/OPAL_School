@@ -2,17 +2,26 @@ from collections import defaultdict
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Prefetch
 
 from core.identifiers import normalize_identifier, normalize_phone
+from student_support.services import visible_students_for_scope
 
+from .access import family_has_out_of_scope_children, family_queryset_for_scope
 from .models import Family, FamilyStudent
 
 
-def guardian_duplicate_groups():
+def guardian_duplicate_groups(scope):
+    visible_students = visible_students_for_scope(scope)
+    visible_child_links = FamilyStudent.objects.filter(
+        is_active=True,
+        student__in=visible_students,
+    ).select_related("student")
     families = list(
-        Family.objects.filter(is_active=True, merged_into__isnull=True)
+        family_queryset_for_scope(scope, visible_students=visible_students)
+        .filter(is_active=True, merged_into__isnull=True)
         .select_related("user", "school")
-        .prefetch_related("children")
+        .prefetch_related(Prefetch("children", queryset=visible_child_links, to_attr="visible_children"))
     )
     parent = {item.pk: item.pk for item in families}
 
@@ -55,9 +64,13 @@ def guardian_duplicate_groups():
             key=lambda item: (
                 bool(item.user_id and item.user.is_active),
                 bool(item.identity_number),
-                item.children.count(),
+                len(item.visible_children),
                 -item.pk,
             ),
+        )
+        scope_safe = not any(
+            family_has_out_of_scope_children(item, scope, visible_students=visible_students)
+            for item in items
         )
         result.append({
             "families": sorted(items, key=lambda item: item.pk),
@@ -66,23 +79,37 @@ def guardian_duplicate_groups():
             "match_type": "رقم الهوية" if len(identities) == 1 and identities else "رقم الهاتف",
             "identity": next(iter(identities), ""),
             "phone": next(iter(phones), ""),
-            "safe_to_merge": len(identities) <= 1,
+            "scope_safe": scope_safe,
+            "safe_to_merge": len(identities) <= 1 and scope_safe,
         })
     return sorted(result, key=lambda row: row["canonical"].guardian_name)
 
 
 @transaction.atomic
-def merge_guardian_group(*, family_ids, canonical_id, user):
+def merge_guardian_group(*, family_ids, canonical_id, user, scope):
+    if not scope.is_schoolwide:
+        raise ValidationError("دمج ملفات أولياء الأمور متاح لإدارة المدرسة المخولة فقط.")
     wanted = sorted({int(pk) for pk in family_ids})
-    groups = guardian_duplicate_groups()
+    groups = guardian_duplicate_groups(scope)
     safe_group = next((group for group in groups if sorted(item.pk for item in group["families"]) == wanted), None)
     if not safe_group:
         raise ValidationError("المجموعة لم تعد متطابقة بالهوية أو الهاتف؛ أعد الفحص.")
+    if not safe_group["scope_safe"]:
+        raise ValidationError("لا يمكن الدمج لأن بعض الأبناء خارج نطاق المدرسة المصرح.")
     if not safe_group["safe_to_merge"]:
         raise ValidationError("لا يمكن الدمج لأن الملفات تحمل أرقام هوية مختلفة رغم اشتراكها في الهاتف.")
     if canonical_id not in wanted:
         raise ValidationError("الملف الأساسي ليس ضمن المجموعة.")
-    families = list(Family.objects.select_for_update().filter(pk__in=wanted).select_related("user"))
+    families = list(
+        family_queryset_for_scope(scope)
+        .select_for_update()
+        .filter(pk__in=wanted)
+        .select_related("user")
+    )
+    if {item.pk for item in families} != set(wanted):
+        raise ValidationError("تعذر تأكيد نطاق المدرسة للمجموعة؛ أعد الفحص.")
+    if any(family_has_out_of_scope_children(item, scope) for item in families):
+        raise ValidationError("لا يمكن الدمج لأن بعض الأبناء خارج نطاق المدرسة المصرح.")
     canonical = next(item for item in families if item.pk == canonical_id)
     sources = [item for item in families if item.pk != canonical_id]
 

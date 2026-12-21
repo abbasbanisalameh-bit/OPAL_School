@@ -1,4 +1,5 @@
 from datetime import datetime, time
+from decimal import Decimal
 
 from django.db.models import Avg, Count, Sum
 from django.utils import timezone
@@ -6,6 +7,7 @@ from django.utils import timezone
 from academics.models import Enrollment
 from accounting.models import StudentInvoice, StudentPayment
 from admissions.financial_services import (
+    fee_payments_for_student_scope,
     find_sibling_students,
     student_finance_snapshot,
 )
@@ -84,12 +86,17 @@ def _build_student_timeline(enrollments, allocations, attendance_recent, marks, 
     return rows[:30]
 
 
-def _build_academic_profile(student):
-    """Build the canonical academic enrollment view used by Student 360."""
+def _build_academic_profile(student, *, school=None, branch=None):
+    """Build the canonical academic enrollment view within the caller's tenant."""
+    enrollments_qs = Enrollment.objects.filter(student=student)
+    if school is not None:
+        enrollments_qs = enrollments_qs.filter(academic_year__school=school)
+    if branch is not None:
+        enrollments_qs = enrollments_qs.filter(section__branch=branch)
     enrollments = list(
-        Enrollment.objects.filter(student=student)
+        enrollments_qs
         .select_related("academic_year", "grade", "section", "section__branch")
-        .order_by("-academic_year__start_date")
+        .order_by("-academic_year__start_date", "-pk")
     )
     current_enrollment = next(
         (row for row in enrollments if row.status == "active"),
@@ -103,19 +110,32 @@ def _build_academic_profile(student):
 
 
 
-def _build_family_profile(student):
-    """Build the canonical family and guardian links used by Student 360."""
-    family_link = (
-        FamilyStudent.objects.filter(student=student, is_active=True)
-        .select_related("family", "family__user")
-        .first()
-    )
+def _build_family_profile(
+    student,
+    *,
+    visible_student_ids=None,
+    visible_family_ids=None,
+    school=None,
+):
+    """Build family links and only identities visible in the caller's scope."""
+    family_links = FamilyStudent.objects.filter(student=student, is_active=True)
+    if school is not None:
+        family_links = family_links.filter(family__school=school)
+    if visible_family_ids is not None:
+        family_links = family_links.filter(family_id__in=visible_family_ids)
+    family_link = family_links.select_related("family", "family__user").first()
     family = family_link.family if family_link else None
-    siblings = list(find_sibling_students(student).exclude(pk=student.pk))
+    siblings_queryset = find_sibling_students(student).exclude(pk=student.pk)
+    if visible_student_ids is not None:
+        siblings_queryset = siblings_queryset.filter(pk__in=visible_student_ids)
+    siblings = list(siblings_queryset)
+    guardian_links_queryset = FamilyStudent.objects.filter(student=student, is_active=True)
+    if school is not None:
+        guardian_links_queryset = guardian_links_queryset.filter(family__school=school)
+    if visible_family_ids is not None:
+        guardian_links_queryset = guardian_links_queryset.filter(family_id__in=visible_family_ids)
     guardian_links = list(
-        FamilyStudent.objects.filter(student=student, is_active=True)
-        .select_related("family")
-        .order_by("family__guardian_name")
+        guardian_links_queryset.select_related("family").order_by("family__guardian_name")
     )
     return {
         "family_link": family_link,
@@ -124,13 +144,42 @@ def _build_family_profile(student):
         "guardian_links": guardian_links,
     }
 
-def _build_finance_profile(student, *, academic_year=None):
-    """Build the current-year financial summary used by Student 360."""
-    snapshot = (
-        student_finance_snapshot(student, academic_year=academic_year)
-        if academic_year is not None
-        else student_finance_snapshot(student)
-    )
+def _build_finance_profile(student, *, academic_year=None, school=None, include_financial=True):
+    """Build a school-scoped current-year financial summary when permitted."""
+    if not include_financial:
+        snapshot = {
+            "total": Decimal("0.00"),
+            "paid": Decimal("0.00"),
+            "remaining": Decimal("0.00"),
+            "status": "restricted",
+        }
+    else:
+        if school is not None:
+            if academic_year is not None and academic_year.school_id != school.pk:
+                academic_year = None
+            if academic_year is None:
+                from core.academic_context import resolve_academic_context
+
+                academic_year = resolve_academic_context(
+                    school=school,
+                    persist=False,
+                ).year
+            snapshot = (
+                student_finance_snapshot(student, academic_year=academic_year)
+                if academic_year is not None
+                else {
+                    "total": Decimal("0.00"),
+                    "paid": Decimal("0.00"),
+                    "remaining": Decimal("0.00"),
+                    "status": "paid",
+                }
+            )
+        else:
+            snapshot = (
+                student_finance_snapshot(student, academic_year=academic_year)
+                if academic_year is not None
+                else student_finance_snapshot(student)
+            )
     total = snapshot["total"]
     paid = snapshot["paid"]
     remaining = snapshot["remaining"]
@@ -145,6 +194,7 @@ def _build_finance_profile(student, *, academic_year=None):
             "paid": "مسدد بالكامل",
             "partial": "مسدد جزئيًا",
             "unpaid": "غير مسدد",
+            "restricted": "غير متاح",
         }.get(status, status),
         "status_class": {
             "paid": "success",
@@ -156,23 +206,34 @@ def _build_finance_profile(student, *, academic_year=None):
 
 
 
-def _build_attendance_profile(student):
-    """Build Student 360 attendance from submitted registers and exceptions."""
-    return build_student_attendance_snapshot(student)
+def _build_attendance_profile(student, *, school=None, branch=None):
+    """Build Student 360 attendance from in-scope registers and exceptions."""
+    return build_student_attendance_snapshot(student, school=school, branch=branch)
 
-def _build_documents_profile(student):
-    """Build the canonical issued-document history used by Student 360."""
+
+def _build_documents_profile(student, *, school=None, branch=None):
+    """Build the issued-document history inside the caller's school/branch."""
+    documents_qs = StudentIssuedDocument.objects.filter(student=student)
+    if school is not None:
+        documents_qs = documents_qs.filter(issued_document__school=school)
+    if branch is not None:
+        documents_qs = documents_qs.filter(issued_document__branch=branch)
     documents = list(
-        StudentIssuedDocument.objects.filter(student=student)
+        documents_qs
         .select_related("issued_document", "issued_document__template")
         .order_by("-created_at")[:100]
     )
     return {"documents": documents}
 
 
-def _build_marks_profile(student):
-    """Build the canonical assessment summary used by Student 360."""
-    marks_qs = StudentMark.objects.filter(student=student).select_related("exam", "exam__subject")
+def _build_marks_profile(student, *, school=None, branch=None):
+    """Build the canonical assessment summary inside the caller's scope."""
+    marks_qs = StudentMark.objects.filter(student=student)
+    if school is not None:
+        marks_qs = marks_qs.filter(exam__academic_year__school=school)
+    if branch is not None:
+        marks_qs = marks_qs.filter(exam__section__branch=branch)
+    marks_qs = marks_qs.select_related("exam", "exam__subject")
     summary = marks_qs.aggregate(count=Count("id"), average=Avg("mark"), total_marks=Sum("mark"))
     marks = list(marks_qs.order_by("-exam__exam_date", "exam__subject__name")[:100])
     percentages = [row.percentage for row in marks]
@@ -204,17 +265,17 @@ def _build_student_alerts_and_risk(
 
     alerts = []
     if not current_enrollment:
-        alerts.append({"level": "danger", "text": "لا يوجد تسجيل أكاديمي حالي للطالب."})
+        alerts.append({"key": "missing_enrollment", "level": "danger", "text": "لا يوجد تسجيل أكاديمي حالي للطالب."})
     if not family:
-        alerts.append({"level": "warning", "text": "الطالب غير مرتبط بملف ولي أمر رسمي."})
+        alerts.append({"key": "missing_guardian", "level": "warning", "text": "الطالب غير مرتبط بملف ولي أمر رسمي."})
     if remaining and remaining > 0:
-        alerts.append({"level": "warning", "text": f"يوجد متبقٍ من رسوم السنة الحالية بقيمة {remaining:.2f}."})
+        alerts.append({"key": "fee_balance", "level": "warning", "text": f"يوجد متبقٍ من رسوم السنة الحالية بقيمة {remaining:.2f}."})
     if attendance_total >= 5 and attendance_rate < 80:
-        alerts.append({"level": "danger", "text": f"نسبة الحضور منخفضة ({attendance_rate}%)."})
+        alerts.append({"key": "low_attendance", "level": "danger", "text": f"نسبة الحضور منخفضة ({attendance_rate}%)."})
     if marks and percentage_average < 60:
-        alerts.append({"level": "danger", "text": f"متوسط التحصيل أقل من 60% ({percentage_average}%)."})
+        alerts.append({"key": "low_academic_performance", "level": "danger", "text": f"متوسط التحصيل أقل من 60% ({percentage_average}%)."})
     if student.source == "openemis" and not student.national_id:
-        alerts.append({"level": "info", "text": "الرقم الوطني للطالب غير وارد من OpenEMIS."})
+        alerts.append({"key": "openemis_id_missing", "level": "info", "text": "الرقم الوطني للطالب غير وارد من OpenEMIS."})
 
     risk_score = 0
     risk_score += 2 if not current_enrollment else 0
@@ -242,26 +303,51 @@ def _build_student_supporting_profile(
     marks_profile,
     documents_profile,
     family,
+    school=None,
+    branch=None,
+    include_financial=True,
 ):
     """Build the remaining operational records used by Student 360."""
-    invoices = list(
-        StudentInvoice.objects.filter(student=student)
-        .exclude(carry_forward_record__source_invoices__isnull=False)
-        .distinct()
-        .select_related("fee_category", "academic_year")
-        .prefetch_related("payments")
-        .order_by("-due_date", "-id")
-    )
-    payments = list(
-        StudentPayment.objects.filter(invoice__student=student, status="posted")
-        .select_related("invoice", "invoice__fee_category")
-        .order_by("-payment_date", "-id")[:100]
-    )
-    allocations = list(
-        FeePaymentAllocation.objects.filter(student=student, fee_payment__is_deleted=False)
-        .select_related("fee_payment", "fee_payment__created_by")
-        .order_by("-created_at")[:100]
-    )
+    if include_financial:
+        invoices_qs = StudentInvoice.objects.filter(student=student)
+        payments_qs = StudentPayment.objects.filter(invoice__student=student, status="posted")
+        # Branch authorization determines which student can be opened; financial
+        # ledgers are school/year-owned and have no branch foreign key. Keep the
+        # full in-school history for an authorized student, matching accounting
+        # invoice statements rather than silently dropping older school years.
+        valid_fee_payments = fee_payments_for_student_scope(
+            [student.pk],
+            school=school,
+        )
+        allocations_qs = FeePaymentAllocation.objects.filter(
+            student=student,
+            fee_payment__in=valid_fee_payments,
+        )
+        if school is not None:
+            invoices_qs = invoices_qs.filter(academic_year__school=school)
+            payments_qs = payments_qs.filter(invoice__academic_year__school=school)
+        invoices = list(
+            invoices_qs
+            .exclude(carry_forward_record__source_invoices__isnull=False)
+            .distinct()
+            .select_related("fee_category", "academic_year")
+            .prefetch_related("payments")
+            .order_by("-due_date", "-id")
+        )
+        payments = list(
+            payments_qs
+            .select_related("invoice", "invoice__fee_category")
+            .order_by("-payment_date", "-id")[:100]
+        )
+        allocations = list(
+            allocations_qs
+            .select_related("fee_payment", "fee_payment__created_by")
+            .order_by("-created_at")[:100]
+        )
+    else:
+        invoices = []
+        payments = []
+        allocations = []
 
     timetable = []
     if current_enrollment and current_enrollment.section_id:
@@ -322,7 +408,6 @@ def _assemble_student_360_context(
     finance,
     attendance,
     marks_profile,
-    marks_reports,
     documents_profile,
     timetable,
     timetable_matrix,
@@ -352,7 +437,6 @@ def _assemble_student_360_context(
         "marks": marks_profile["marks"],
         "mark_summary": marks_profile["summary"],
         "percentage_average": marks_profile["percentage_average"],
-        "marks_reports": marks_reports,
         "documents": documents_profile["documents"],
         "timetable": timetable,
         "timetable_matrix": timetable_matrix,
@@ -363,27 +447,58 @@ def _assemble_student_360_context(
     }
 
 
-def build_student_360_context(student):
-    academic_profile = _build_academic_profile(student)
+def build_student_360_context(
+    student,
+    *,
+    visible_student_ids=None,
+    visible_family_ids=None,
+    school=None,
+    branch=None,
+    include_financial=True,
+):
+    academic_profile = _build_academic_profile(
+        student,
+        school=school,
+        branch=branch,
+    )
     current_enrollment = academic_profile["current_enrollment"]
+    financial_year = current_enrollment.academic_year if current_enrollment else None
+    if financial_year is None and school is not None:
+        from core.academic_context import resolve_academic_context
 
-    family_profile = _build_family_profile(student)
+        financial_year = resolve_academic_context(school=school, persist=False).year
+
+    family_profile = _build_family_profile(
+        student,
+        visible_student_ids=visible_student_ids,
+        visible_family_ids=visible_family_ids,
+        school=school,
+    )
     family = family_profile["family"]
 
-    attendance = _build_attendance_profile(student)
-    marks_profile = _build_marks_profile(student)
+    attendance = _build_attendance_profile(student, school=school, branch=branch)
+    marks_profile = _build_marks_profile(student, school=school, branch=branch)
     marks_reports = {"first": None, "second": None}
     if current_enrollment and current_enrollment.academic_year:
         current_enrollment.academic_year.ensure_semesters()
         for semester in current_enrollment.academic_year.semesters.all():
             if semester.code in marks_reports:
                 marks_reports[semester.code] = semester_report(
-                    student=student, academic_year=current_enrollment.academic_year, semester=semester
+                    student=student,
+                    academic_year=current_enrollment.academic_year,
+                    semester=semester,
+                    branch=branch,
                 )
-    documents_profile = _build_documents_profile(student)
+    documents_profile = _build_documents_profile(
+        student,
+        school=school,
+        branch=branch,
+    )
     finance = _build_finance_profile(
         student,
-        academic_year=current_enrollment.academic_year if current_enrollment else None,
+        academic_year=financial_year,
+        school=school,
+        include_financial=include_financial,
     )
 
     supporting_profile = _build_student_supporting_profile(
@@ -394,6 +509,9 @@ def build_student_360_context(student):
         marks_profile=marks_profile,
         documents_profile=documents_profile,
         family=family,
+        school=school,
+        branch=branch,
+        include_financial=include_financial,
     )
 
     alert_profile = _build_student_alerts_and_risk(
@@ -415,7 +533,6 @@ def build_student_360_context(student):
         finance=finance,
         attendance=attendance,
         marks_profile=marks_profile,
-        marks_reports=marks_reports,
         documents_profile=documents_profile,
         timetable=supporting_profile["timetable"],
         timetable_matrix=supporting_profile["timetable_matrix"],
@@ -423,21 +540,44 @@ def build_student_360_context(student):
         data_completeness=supporting_profile["data_completeness"],
         activity_timeline=supporting_profile["activity_timeline"],
     )
-    from accounting.previous_debt_services import student_previous_debt_snapshot
+    # Keep the canonical 27-key assembler contract stable while exposing
+    # presentation-only semester reports to the Student 360 template.
+    context["marks_reports"] = marks_reports
+    if include_financial and (school is None or financial_year is not None):
+        from accounting.previous_debt_services import student_previous_debt_snapshot
 
-    context["previous_debt"] = student_previous_debt_snapshot(
-        student,
-        academic_year=current_enrollment.academic_year if current_enrollment else None,
-    )
+        context["previous_debt"] = student_previous_debt_snapshot(
+            student,
+            academic_year=financial_year,
+            school=school,
+        )
+    else:
+        context["previous_debt"] = {
+            "student": student,
+            "current_year": financial_year,
+            "has_debt": False,
+            "total": Decimal("0.00"),
+            "rows": [],
+            "years_text": "",
+        }
     context["finance"]["previous_remaining"] = context["previous_debt"]["total"]
     context["finance"]["combined_remaining"] = (
         context["finance"]["remaining"] + context["previous_debt"]["total"]
     )
-    current_year = current_enrollment.academic_year if current_enrollment else None
-    context["student_rank"] = student_class_rank(student)
+    current_year = financial_year
+    context["student_rank"] = student_class_rank(
+        student,
+        school=school,
+        branch=branch,
+    )
+    registrations = student.registrations.filter(academic_year=current_year) if current_year else None
+    if registrations is not None and school is not None:
+        registrations = registrations.filter(school=school)
+    if registrations is not None and branch is not None:
+        registrations = registrations.filter(branch=branch)
     context["current_registration"] = (
-        student.registrations.filter(academic_year=current_year).order_by("-created_at", "-pk").first()
-        if current_year else None
+        registrations.order_by("-created_at", "-pk").first()
+        if registrations is not None else None
     )
     context["current_invoices"] = [
         invoice

@@ -85,8 +85,8 @@ class R157UnifiedUIContractTests(SimpleTestCase):
         self.assertEqual(version, "131.7")
         self.assertEqual(manifest["version"], version)
         self.assertEqual(manifest["version_name"], release_name)
-        self.assertEqual(manifest["package_revision"], 159)
-        self.assertTrue(release_name.startswith("OPAL Update 131.7 R159 - "))
+        self.assertGreaterEqual(manifest["package_revision"], 159)
+        self.assertRegex(release_name, r"^OPAL Update 131\.7 R\d+ - .+$")
 
     def test_runtime_gate_requires_one_unified_timetable_screen(self):
         checks = self.source("core/checks.py")

@@ -54,6 +54,13 @@ class R46TransportCompletionContractTests(SimpleTestCase):
             / "base.html"
         ).read_text(encoding="utf-8")
 
+        shared_css = (
+            root
+            / "static"
+            / "css"
+            / "opal_theme_system.css"
+        ).read_text(encoding="utf-8")
+
         # السائق يرى الرحلة النشطة + رحلات اليوم المخططة
         assert "def driver_operational_trips(driver):" in services
         assert "models.Q(status=TransportTrip.ACTIVE)" in services
@@ -65,8 +72,12 @@ class R46TransportCompletionContractTests(SimpleTestCase):
         # زر إيقاف الانتحال موجود في الواجهة الأساسية فقط
         assert base.count("driver-impersonate-stop") == 1
 
-        # وضع الخريطة fullscreen
+        # Fullscreen styles live in the sole shared stylesheet; templates only toggle the state.
         for text in (driver, manager, parent):
             assert "opal-map-fullscreen" in text
-            assert "100vh" in text
             assert "wakeLock" in text
+            assert "invalidateSize(true)" in text
+        for wrapper in ("driver-map-wrap", "manager-map-wrap", "parent-map-wrap"):
+            assert f"#{wrapper}.opal-map-fullscreen" in shared_css
+        assert "height: 100vh !important" in shared_css
+        assert "height: 100dvh !important" in shared_css

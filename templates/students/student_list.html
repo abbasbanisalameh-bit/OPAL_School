@@ -9,7 +9,7 @@
   </div>
 </section>
 <div class="opal-card" id="student-list">
-  <form method="get" class="opal-student-list-filter mb-4">
+  <form method="get" data-live-filter="change" class="opal-student-list-filter mb-4">
     <div>
       <label class="form-label">الحالة</label>
       <select name="status" class="form-select">
@@ -20,15 +20,15 @@
     <button class="btn btn-outline-primary align-self-end" type="submit"><i class="bi bi-funnel"></i> تطبيق التصفية</button>
     <div class="form-text align-self-end">البحث بالاسم والرقم الوطني أزيل من أعلى الصفحة؛ استخدم البحث الفوري داخل الجدول.</div>
   </form>
-  <div class="table-responsive opal-mobile-compact-table"><table class="opal-table" data-opal-instant-table="on"><thead><tr><th>الطالب</th><th>الصف / الشعبة</th><th>الحالة</th><th>التسجيل</th><th>الملخص المالي</th><th class="text-center">الملف</th></tr></thead><tbody>
+  <div class="table-responsive opal-mobile-compact-table"><table class="opal-table" data-opal-instant-table="on"><thead><tr><th>الطالب</th><th>الصف / الشعبة</th><th>الحالة</th><th>التسجيل</th>{% if can_manage_financial_support %}<th>الملخص المالي</th>{% endif %}<th class="text-center">الملف</th></tr></thead><tbody>
   {% for student in students %}<tr>
     <td class="fw-bold">{{ student.full_name }}<small class="d-block text-secondary">{{ student.student_number }}{% if student.phone %} · {{ student.phone }}{% endif %}</small></td>
     <td>{{ student.registered_grade|default:student.grade|default:"-" }}{% if student.registered_section %} · {{ student.registered_section }}{% endif %}</td>
     <td>{% if student.is_active %}<span class="badge bg-success">{{ student.get_status_display }}</span>{% else %}<span class="badge bg-secondary">{{ student.get_status_display }}</span>{% endif %}</td>
     <td>{% if student.current_registration %}<span class="badge bg-light text-dark border">مسجل</span><small class="d-block text-secondary">{{ student.current_registration.registration_number }}</small>{% else %}<span class="text-secondary">لا يوجد قيد حالي</span>{% endif %}</td>
-    <td><strong>{{ student.finance_summary.remaining|floatformat:2 }} د.أ</strong><small class="d-block text-secondary">مدفوع {{ student.finance_summary.paid|floatformat:2 }} من {{ student.finance_summary.total|floatformat:2 }}</small></td>
+    {% if can_manage_financial_support %}<td><strong>{{ student.finance_summary.remaining|floatformat:2 }} د.أ</strong><small class="d-block text-secondary">مدفوع {{ student.finance_summary.paid|floatformat:2 }} من {{ student.finance_summary.total|floatformat:2 }}</small></td>{% endif %}
     <td class="text-center"><div class="d-flex gap-1 justify-content-center flex-wrap"><a href="{% url 'students:student_360' student.pk %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-person-vcard"></i> بطاقة الطالب</a><details class="opal-inline-note"><summary class="btn btn-sm btn-outline-info">ملاحظة</summary><form method="post" action="{% url 'students:student_note_create' student.pk %}" class="mt-2 text-start">{% csrf_token %}<input type="hidden" name="next" value="{% url 'students:student_list' %}"><textarea name="content" class="form-control form-control-sm" rows="3" maxlength="2000" placeholder="اكتب ملاحظة الإدارة..."></textarea><button class="btn btn-sm btn-info mt-2" type="submit">حفظ الملاحظة</button></form></details></div></td>
-  </tr>{% empty %}<tr><td colspan="6" class="text-center">لا يوجد طلاب مطابقون.</td></tr>{% endfor %}
+  </tr>{% empty %}<tr><td colspan="{% if can_manage_financial_support %}6{% else %}5{% endif %}" class="text-center">لا يوجد طلاب مطابقون.</td></tr>{% endfor %}
   </tbody></table></div>
 </div>
 {% endblock %}

@@ -2,6 +2,7 @@ from django.contrib import messages
 import re
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import JsonResponse
 from django.utils import timezone
@@ -926,6 +927,10 @@ def assignment_list(request):
 
     school = _school_for_user(request.user)
 
+    registration_id = (request.GET.get("registration") or "").strip()
+    selected_registration = StudentRegistration.objects.filter(
+        pk=registration_id, school=school
+    ).select_related("student").first() if registration_id.isdigit() else None
     assignments = (
         TransportAssignment.objects
         .filter(
@@ -944,6 +949,8 @@ def assignment_list(request):
             "registration__student__full_name",
         )
     )
+    if selected_registration is not None:
+        assignments = assignments.filter(registration=selected_registration)
 
     return render(
         request,
@@ -951,6 +958,7 @@ def assignment_list(request):
         {
             "assignments": assignments,
             "school": school,
+            "selected_registration": selected_registration,
         },
     )
 
@@ -1061,6 +1069,8 @@ def _transport_trip_payload(trip, *, allowed_family_ids=None):
 
     family_rows = FamilyStudent.objects.filter(
         student_id__in=student_ids,
+        family__is_active=True,
+        family__merged_into__isnull=True,
         is_active=True,
     ).values("student_id", "family_id")
     family_by_student = {}
@@ -1141,8 +1151,18 @@ def _transport_trip_payload(trip, *, allowed_family_ids=None):
     if family_ids:
         for link in (
             FamilyStudent.objects
-            .filter(family_id__in=family_ids, is_active=True)
+            .filter(
+                family_id__in=family_ids,
+                family__is_active=True,
+                family__merged_into__isnull=True,
+                is_active=True,
+            )
+            .filter(
+                Q(student__enrollments__academic_year__school_id=trip.school_id)
+                | Q(student__registrations__school_id=trip.school_id)
+            )
             .select_related("student")
+            .distinct()
             .order_by("student__full_name")
         ):
             siblings_by_family.setdefault(link.family_id, []).append(link.student.full_name)
@@ -1519,6 +1539,7 @@ def tracking_api(request):
     """Role-scoped live transport data endpoint."""
     from .models import TransportTrip
     from .services import active_trip_for_parent, active_trips_for_manager
+    from parent_portal.workflow import family_for_user
 
     school = _school_for_user(request.user)
     role_is_manager = is_management_user(request.user)
@@ -1527,12 +1548,9 @@ def tracking_api(request):
         trips = active_trips_for_manager(school)
         payload = [_transport_trip_payload(trip) for trip in trips]
     else:
-        allowed_family_ids = set()
-        try:
-            family_id = request.user.family_account.pk
-            allowed_family_ids.add(family_id)
-        except Exception:
-            family_id = None
+        family = family_for_user(request.user)
+        family_id = family.pk if family is not None else None
+        allowed_family_ids = {family_id} if family_id is not None else set()
 
         trip = None
         try:

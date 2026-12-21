@@ -2,6 +2,7 @@
 
 from datetime import date
 from pathlib import Path
+import tempfile
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -10,6 +11,7 @@ from django.urls import reverse
 from academics.models import Grade, Section, Subject
 from accounts.models import Role, UserProfile
 from core.models import AcademicYear, Branch, School
+from core.update_engine_runtime import _patch_system_settings_template
 from parent_portal.models import Family, FamilyStudent
 from students.models import Student
 from teachers.models import Teacher, TeacherAssignment
@@ -37,11 +39,20 @@ class NavigationConsolidationTests(TestCase):
         )
         self.subject = Subject.objects.create(academic_year=self.year, grade=self.grade, name="الرياضيات", code="M-7")
         self.manager = User.objects.create_user("nav_manager", password="pass", is_staff=True)
+        self._attach_school_owner_profile(self.manager)
+
+    def _attach_school_owner_profile(self, user):
+        role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        return UserProfile.objects.create(user=user, school=self.school, role=role)
 
     def test_management_sidebar_r110_exact_order(self):
         administrator = User.objects.create_superuser(
             username="nav_r110_root", email="nav_r110_root@example.com", password="pass"
         )
+        self._attach_school_owner_profile(administrator)
         sections = navigation_sections_for_user(administrator, route_name="dashboard:home", query_params={})
         labels = [section["label"] for section in sections]
         self.assertEqual(
@@ -64,6 +75,20 @@ class NavigationConsolidationTests(TestCase):
         self.assertIn('class="opal-menu-group" data-sidebar-group', sidebar)
         self.assertIn('data-sidebar-toggle', sidebar)
 
+    def test_update_center_overlay_adds_missing_entry_without_duplicating_existing_one(self):
+        route = "{% url 'core:system_updates' %}"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            template_path = Path(temporary_directory) / "system_settings.html"
+            template_path.write_text(
+                '{% block content %}<a href="' + route + '">Existing action</a>{% endblock %}',
+                encoding="utf-8",
+            )
+            _patch_system_settings_template(template_path)
+            self.assertEqual(template_path.read_text(encoding="utf-8").count(route), 1)
+
+            template_path.write_text("{% block content %}{% endblock %}", encoding="utf-8")
+            _patch_system_settings_template(template_path)
+            self.assertEqual(template_path.read_text(encoding="utf-8").count(route), 1)
 
     def test_r110_system_settings_internal_actions_have_one_entry_and_workflow_order(self):
         template = (Path(__file__).resolve().parents[1] / "templates" / "core" / "system_settings.html").read_text(encoding="utf-8")
@@ -109,12 +134,13 @@ class NavigationConsolidationTests(TestCase):
             self.manager, route_name="documents:document_list", query_params={}
         )
         labels = [item["label"] for section in sections for item in section["items"]]
-        self.assertIn("مركز الوثائق", labels)
-        self.assertIn("منصة أوبال التعليمية", labels)
+        self.assertIn("الوثائق", labels)
+        self.assertNotIn("منصة أوبال التعليمية", labels)
         self.assertNotIn("تحديثات النظام", labels)
         self.assertNotIn("مركز التطوير", labels)
 
         keys = {item["key"] for item in get_operations_for_user(self.manager)}
+        self.assertNotIn("learning-platform", keys)
         self.assertNotIn("system-updates", keys)
         self.assertNotIn("development", keys)
 
@@ -122,11 +148,30 @@ class NavigationConsolidationTests(TestCase):
         administrator = User.objects.create_superuser(
             username="nav_root", email="nav_root@example.com", password="pass"
         )
+        self._attach_school_owner_profile(administrator)
         sections = navigation_sections_for_user(administrator, route_name="core:system_updates", query_params={})
         labels = [item["label"] for section in sections for item in section["items"]]
         self.assertIn("إعدادات النظام", labels)
         self.assertNotIn("تحديثات النظام", labels)
         self.assertIn("system-updates", {item["key"] for item in get_operations_for_user(administrator)})
+
+    def test_staff_only_user_does_not_see_platform_access_link_in_system_settings(self):
+        self.client.force_login(self.manager)
+        response = self.client.get(reverse("core:system_settings"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "إتاحة منصة أوبال التعليمية")
+
+    def test_platform_manager_role_sees_learning_platform_entry_without_django_superuser(self):
+        role = Role.objects.create(code="super_admin", name="مدير النظام")
+        administrator = User.objects.create_user("nav_platform_admin", password="pass")
+        UserProfile.objects.create(user=administrator, school=self.school, role=role)
+
+        operations = get_operations_for_user(administrator)
+        self.assertIn("learning-platform", {item["key"] for item in operations})
+        self.client.force_login(administrator)
+        settings_page = self.client.get(reverse("core:system_settings"))
+        self.assertEqual(settings_page.status_code, 200)
+        self.assertContains(settings_page, "إتاحة منصة أوبال التعليمية")
 
     def test_parent_profile_uses_the_single_guardian_account_screen(self):
         parent = User.objects.create_user("nav_parent", password="pass")

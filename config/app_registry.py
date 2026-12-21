@@ -26,6 +26,7 @@ BASE_INSTALLED_APPS = (
     "dashboard",
     "accounts",
     "students",
+    "student_support.apps.StudentSupportConfig",
     "teachers",
     "timetable",
     "curriculum",

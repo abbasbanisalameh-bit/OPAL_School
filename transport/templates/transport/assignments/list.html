@@ -9,7 +9,7 @@
         <div>
             <h2 class="mb-1">تعيينات الطلاب</h2>
             <p class="text-muted mb-0">
-                توزيع الطلاب المشتركين على رحلات المواصلات
+                {% if selected_registration %}تعيين الطالب {{ selected_registration.student.full_name }} رقم {{ selected_registration.registration_number }}{% else %}توزيع الطلاب المشتركين على رحلات المواصلات{% endif %}
             </p>
         </div>
 

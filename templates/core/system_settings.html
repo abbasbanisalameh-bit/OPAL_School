@@ -3,20 +3,6 @@
 {% block page_title %}إعدادات النظام{% endblock %}
 {% block page_subtitle %}{% endblock %}
 {% block content %}
-{# OPAL_SYSTEM_UPDATES_PAGE_V2 #}
-{% if request.user.is_superuser %}
-<div class="opal-card mb-4">
-    <h3 class="fw-bold mb-3"><i class="bi bi-arrow-repeat"></i> مركز تحديثات النظام</h3>
-    <p class="text-secondary">حفظ نسخة الكود الحالية، رفع تحديث، استعادة نسخة محفوظة، وإدارة نسخ GitHub.</p>
-    <a href="{% url 'core:system_updates' %}" class="btn btn-dark">
-        <i class="bi bi-gear-wide-connected"></i> فتح مركز تحديثات النظام
-    </a>
-</div>
-{% endif %}
-
-
-
-
 <section id="setup-guide" class="opal-card mb-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
     <div>
@@ -211,7 +197,7 @@
       <a href="{% url 'core:production_launch_preparation' %}" class="opal-settings-action warning"><i class="bi bi-rocket-takeoff-fill"></i><strong>تهيئة التشغيل الفعلي</strong><small>معاينة ثم تأكيد قبل التنظيف</small></a>
       <form method="post" class="opal-system-data-form opal-settings-action-form" data-confirm="سيتم إدخال بيانات اختبار مترابطة وقد تؤثر على البيانات التشغيلية الحالية. هل تريد المتابعة؟">
         {% csrf_token %}<input type="hidden" name="action" value="seed_system">
-        <button type="submit" class="opal-settings-action warning w-100 text-start border-0"><i class="bi bi-database-add"></i><strong>بيانات اختبار مترابطة</strong><small>اختبار فقط؛ معطلة افتراضياً لحماية البيانات الفعلية</small></button>
+        <button type="submit" class="opal-settings-action warning w-100 text-start border-0"><i class="bi bi-database-add"></i><strong>إدخال البيانات التجريبية المترابطة</strong><small>اختبار فقط؛ معطلة افتراضياً لحماية البيانات الفعلية</small></button>
       </form>
       {% endif %}
     </div>
@@ -225,7 +211,7 @@
   </summary>
   <div class="opal-settings-body">
     <div class="opal-settings-actions-grid">
-      {% if request.user.is_superuser %}<a href="{% url 'learning_platform:manager_school_access' %}" class="opal-settings-action primary"><i class="bi bi-mortarboard-fill"></i><strong>إتاحة منصة أوبال التعليمية</strong><small>إدارة وصول المعلمين وأولياء الأمور</small></a>{% endif %}
+      {% if opal_is_platform_manager %}<a href="{% url 'learning_platform:manager_school_access' %}" class="opal-settings-action primary"><i class="bi bi-mortarboard-fill"></i><strong>إتاحة منصة أوبال التعليمية</strong><small>إدارة وصول المعلمين وأولياء الأمور</small></a>{% endif %}
       {% if opal_openemis_enabled and request.user.is_staff %}
       <a href="{% url 'openemis:settings' %}" class="opal-settings-action"><i class="bi bi-cloud-arrow-up-fill"></i><strong>OpenEMIS</strong><small>الإعداد واختبار الاتصال</small></a>
       <a href="{% url 'openemis:logs' %}" class="opal-settings-action"><i class="bi bi-clock-history"></i><strong>سجل OpenEMIS</strong><small>المزامنة والاستيراد</small></a>

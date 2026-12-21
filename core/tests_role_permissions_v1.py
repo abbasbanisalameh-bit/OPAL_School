@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import UserProfile
 from academics.models import Enrollment, Grade, Section, Subject
 from core.models import AcademicYear, Branch, School
 from exams.models import Exam, StudentMark
@@ -37,6 +38,7 @@ class RolePermissionWorkflowTests(TestCase):
         self.family = Family.objects.create(user=self.parent_user, school=self.school, guardian_name="ولي الأمر", phone="0790000000")
         FamilyStudent.objects.create(family=self.family, student=self.student)
         self.manager = User.objects.create_superuser("manager_perm", "manager@example.com", "pass12345")
+        UserProfile.objects.create(user=self.manager, school=self.school)
         self.exam = Exam.objects.create(exam_type="first", academic_year=self.year, semester=self.year.semesters.get(code="first"), grade=self.grade, subject=self.subject, status="open")
 
     def test_management_cannot_enter_marks(self):

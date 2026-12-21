@@ -59,8 +59,12 @@ def dashboard_statistics(exams: Iterable[Exam]) -> dict:
     }
 
 
-def student_academic_record(student, published_only=False) -> dict:
+def student_academic_record(student, published_only=False, *, school=None, branch=None) -> dict:
     marks_qs = StudentMark.objects.filter(student=student)
+    if school is not None:
+        marks_qs = marks_qs.filter(exam__academic_year__school=school)
+    if branch is not None:
+        marks_qs = marks_qs.filter(exam__section__branch=branch)
     if published_only:
         marks_qs = marks_qs.filter(exam__status__in=["published", "closed"])
     marks = list(marks_qs.select_related("exam", "exam__subject", "exam__grade", "exam__academic_year").order_by("exam__exam_date", "exam__subject__name", "exam__name"))
@@ -109,17 +113,20 @@ def _two_places(value):
     return Decimal(value or 0).quantize(TWOPLACES)
 
 
-def subject_semester_result(*, student, academic_year, semester, subject):
+def subject_semester_result(*, student, academic_year, semester, subject, branch=None):
+    marks_qs = StudentMark.objects.filter(
+        student=student,
+        exam__academic_year=academic_year,
+        exam__semester=semester,
+        exam__subject=subject,
+        exam__is_active=True,
+        exam__status__in=["published", "closed"],
+    )
+    if branch is not None:
+        marks_qs = marks_qs.filter(exam__section__branch=branch)
     marks = {
         row.exam.exam_type: row
-        for row in StudentMark.objects.filter(
-            student=student,
-            exam__academic_year=academic_year,
-            exam__semester=semester,
-            exam__subject=subject,
-            exam__is_active=True,
-            exam__status__in=["published", "closed"],
-        ).select_related("exam")
+        for row in marks_qs.select_related("exam")
     }
     assessments = []
     total = Decimal("0.00")
@@ -146,17 +153,26 @@ def subject_semester_result(*, student, academic_year, semester, subject):
     }
 
 
-def semester_report(*, student, academic_year, semester):
+def semester_report(*, student, academic_year, semester, branch=None):
     from academics.models import Subject
 
-    enrollment = student.enrollments.filter(academic_year=academic_year).select_related("grade").first()
+    enrollments = student.enrollments.filter(academic_year=academic_year)
+    if branch is not None:
+        enrollments = enrollments.filter(section__branch=branch)
+    enrollment = enrollments.select_related("grade").order_by("-pk").first()
     if enrollment:
         subjects = list(Subject.objects.filter(academic_year=academic_year, grade=enrollment.grade, is_active=True).order_by("name"))
     else:
+        subject_exams = Exam.objects.filter(
+            marks__student=student,
+            academic_year=academic_year,
+            semester=semester,
+        )
+        if branch is not None:
+            subject_exams = subject_exams.filter(section__branch=branch)
         subjects = list(Subject.objects.filter(
-            exams__marks__student=student,
-            exams__academic_year=academic_year,
-            exams__semester=semester,
+            exams__in=subject_exams,
+            is_active=True,
         ).distinct().order_by("name"))
     rows = [
         subject_semester_result(
@@ -164,6 +180,7 @@ def semester_report(*, student, academic_year, semester):
             academic_year=academic_year,
             semester=semester,
             subject=subject,
+            branch=branch,
         )
         for subject in subjects
     ]
@@ -177,15 +194,27 @@ def semester_report(*, student, academic_year, semester):
     }
 
 
-def annual_report(*, student, academic_year):
+def annual_report(*, student, academic_year, branch=None):
     academic_year.ensure_semesters()
     first = academic_year.semesters.get(code="first")
     second = academic_year.semesters.get(code="second")
-    first_report = semester_report(student=student, academic_year=academic_year, semester=first)
-    second_report = semester_report(student=student, academic_year=academic_year, semester=second)
+    first_report = semester_report(
+        student=student,
+        academic_year=academic_year,
+        semester=first,
+        branch=branch,
+    )
+    second_report = semester_report(
+        student=student,
+        academic_year=academic_year,
+        semester=second,
+        branch=branch,
+    )
     from .models import AnnualStudentResult
 
-    snapshot = AnnualStudentResult.objects.filter(student=student, academic_year=academic_year).first()
+    snapshot = None
+    if branch is None:
+        snapshot = AnnualStudentResult.objects.filter(student=student, academic_year=academic_year).first()
     annual_average = snapshot.general_average if snapshot else _two_places((first_report["average"] + second_report["average"]) / Decimal("2"))
     return {
         "student": student,
@@ -199,16 +228,22 @@ def annual_report(*, student, academic_year):
     }
 
 
-def student_marks_matrix(student, academic_year=None):
+def student_marks_matrix(student, academic_year=None, *, branch=None):
     """Compact read-only matrix for guardian and management enquiries."""
     from academics.models import Enrollment, Subject
     from core.models import AcademicYear
 
+    enrollments = student.enrollments.select_related("academic_year", "grade")
+    if branch is not None:
+        enrollments = enrollments.filter(section__branch=branch)
     if academic_year is None:
-        enrollment = student.enrollments.select_related("academic_year", "grade").filter(status="active").order_by("-academic_year__start_date").first()
-        academic_year = enrollment.academic_year if enrollment else AcademicYear.objects.filter(is_current=True).first()
+        enrollment = enrollments.filter(status="active").order_by("-academic_year__start_date", "-pk").first()
+        if enrollment:
+            academic_year = enrollment.academic_year
+        elif branch is None:
+            academic_year = AcademicYear.objects.filter(is_current=True).first()
     else:
-        enrollment = student.enrollments.select_related("grade").filter(academic_year=academic_year).first()
+        enrollment = enrollments.filter(academic_year=academic_year).order_by("-pk").first()
 
     if not academic_year:
         return {"academic_year": None, "subjects": [], "exam_types": [], "by_subject": [], "by_exam": [], "semesters": []}
@@ -218,15 +253,21 @@ def student_marks_matrix(student, academic_year=None):
     if enrollment:
         subject_qs = subject_qs.filter(grade=enrollment.grade)
     else:
-        subject_qs = subject_qs.filter(exams__marks__student=student, exams__academic_year=academic_year).distinct()
+        subject_qs = subject_qs.filter(exams__marks__student=student, exams__academic_year=academic_year)
+        if branch is not None:
+            subject_qs = subject_qs.filter(exams__section__branch=branch)
+        subject_qs = subject_qs.distinct()
     subjects = list(subject_qs.order_by("name"))
 
-    marks = StudentMark.objects.filter(
+    marks_qs = StudentMark.objects.filter(
         student=student,
         exam__academic_year=academic_year,
         exam__is_active=True,
         exam__status__in=["published", "closed"],
-    ).select_related("exam", "exam__semester", "exam__subject")
+    )
+    if branch is not None:
+        marks_qs = marks_qs.filter(exam__section__branch=branch)
+    marks = marks_qs.select_related("exam", "exam__semester", "exam__subject")
     mark_map = {(m.exam.semester_id, m.exam.subject_id, m.exam.exam_type): m for m in marks}
 
     exam_types = [{"key": key, "label": label, "max_mark": Exam.MAX_MARKS[key]} for key, label in Exam.EXAM_TYPES]

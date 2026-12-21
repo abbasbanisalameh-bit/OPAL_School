@@ -1,8 +1,31 @@
 {% load static %}
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>إيصال {{ receipt.receipt_number }}</title>
-<link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r159-unified-timetable-workspace">
-</head><body class="opal-standalone-opal_school_templates_parent_portal_guardian_receipt_print_html">
-<div class="actions"><button onclick="window.print()">طباعة</button></div><header><div><h1>{{ family.school.official_name|default:family.school.name }}</h1><div>ولي الأمر: {{ family.guardian_name }}</div></div><div><strong>{{ receipt.receipt_number }}</strong><br>{{ receipt.created_at|date:"Y-m-d H:i" }}</div></header>
-<div class="box"><div class="grid"><div class="item"><small>نوع العملية</small><div>{{ receipt.payment_type }}</div></div><div class="item"><small>طريقة الدفع</small><div>{{ receipt.payment_method }}</div></div><div class="item"><small>المستلم</small><div>{{ receipt.receiver }}</div></div><div class="item"><small>المبلغ</small><div class="amount">{{ receipt.amount|floatformat:2 }} د.أ</div></div></div>
-<table class="alloc"><thead><tr><th>الطالب</th><th>المبلغ</th></tr></thead><tbody>{% for item in receipt.allocations %}<tr><td>{{ item.student_name }}</td><td>{{ item.amount|floatformat:2 }} د.أ</td></tr>{% endfor %}</tbody></table></div>
-</body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>إيصال {{ receipt.receipt_number }}</title>
+  <link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r162-single-stylesheet-local-assets">
+</head>
+<body class="opal-print-document opal-guardian-receipt opal-standalone-opal_school_templates_parent_portal_guardian_receipt_print_html">
+  <div class="screen-toolbar no-print"><button type="button" onclick="window.print()"><i class="bi bi-printer-fill"></i> طباعة الإيصال</button></div>
+  <main class="receipt-sheet">
+    <section class="receipt-copy">
+      <div class="copy-badge">نسخة ولي الأمر</div>
+      {% include "includes/opal_receipt_brand.html" with school=family.school %}
+      <div class="receipt-document-meta"><span>ولي الأمر: {{ family.guardian_name }}</span><span>رقم الإيصال: {{ receipt.receipt_number }}</span><span>التاريخ: {{ receipt.created_at|date:"Y-m-d H:i" }}</span></div>
+      <h2 class="receipt-title">{{ receipt.payment_type|default:"إيصال دفع" }}</h2>
+      <div class="receipt-info">
+        <div><strong>طريقة الدفع:</strong> {{ receipt.payment_method|default:"-" }}</div>
+        <div><strong>المستلم:</strong> {{ receipt.receiver|default:"-" }}{% if receipt.receiver_title %} — {{ receipt.receiver_title }}{% endif %}</div>
+        <div><strong>الحالة:</strong> {{ receipt.status_label|default:"معتمد" }}</div>
+        <div><strong>المستفيدون:</strong> {{ receipt.children_names|default:"-" }}</div>
+      </div>
+      <div class="amount-box">{{ receipt.amount|floatformat:2 }} د.أ</div>
+      <h3 class="receipt-section-title">توزيع الدفعة</h3>
+      <div class="table-responsive"><table class="allocations"><thead><tr><th>الطالب</th><th>المبلغ</th></tr></thead><tbody>{% for item in receipt.allocations %}<tr><td>{{ item.student_name }}</td><td>{{ item.amount|floatformat:2 }} د.أ</td></tr>{% empty %}<tr><td colspan="2">لا توجد تفاصيل توزيع مسجلة.</td></tr>{% endfor %}</tbody></table></div>
+      <div class="signatures"><div><div class="sig-line"></div><strong>توقيع ولي الأمر</strong></div><div><div class="sig-line"></div><strong>توقيع المستلم</strong><small>{{ receipt.receiver|default:"-" }}</small></div></div>
+      <div class="receipt-footer">إيصال رسمي محفوظ في OPAL ERP ويمكن التحقق منه وإعادة طباعته من سجل ولي الأمر.</div>
+    </section>
+  </main>
+</body>
+</html>

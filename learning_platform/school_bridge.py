@@ -20,9 +20,12 @@ from .models import (
 )
 
 
-def current_student_enrollment(student):
+def current_student_enrollment(student, *, school=None):
+    enrollments = Enrollment.objects.filter(student=student, status="active")
+    if school is not None:
+        enrollments = enrollments.filter(academic_year__school=school)
     return (
-        Enrollment.objects.filter(student=student, status="active")
+        enrollments
         .select_related("academic_year", "grade", "section", "academic_year__school")
         .order_by("-academic_year__is_current", "-academic_year__start_date", "-pk")
         .first()
@@ -34,9 +37,9 @@ def access_settings_for_school(school):
     return settings
 
 
-def student_learning_access(student):
+def student_learning_access(student, *, school=None):
     """Resolve student access using student > grade > school precedence."""
-    enrollment = current_student_enrollment(student)
+    enrollment = current_student_enrollment(student, school=school)
     if enrollment is None:
         return {
             "enabled": False,
@@ -263,17 +266,19 @@ def ensure_learning_subject_for_academic_subject(subject):
 
 
 def assert_parent_can_open_student(user, student):
-    from parent_portal.models import FamilyStudent
+    from parent_portal.workflow import family_for_user, student_is_authorized_for_parent
 
-    allowed = FamilyStudent.objects.filter(
-        family__user=user,
-        family__is_active=True,
-        student=student,
-        is_active=True,
-    ).exists()
-    if not allowed:
+    family = family_for_user(user)
+    if (
+        family is None
+        or not family.school_id
+        or not student_is_authorized_for_parent(user, student)
+    ):
         raise PermissionDenied("لا تملك صلاحية الدخول إلى منصة هذا الطالب.")
-    access = student_learning_access(student)
+    access = student_learning_access(student, school=family.school)
+    enrollment = access.get("enrollment")
+    if enrollment is None or enrollment.academic_year.school_id != family.school_id:
+        raise PermissionDenied("لا يوجد قيد مدرسي حالي للطالب في مدرسة ولي الأمر.")
     if not access["enabled"]:
         raise PermissionDenied("منصة أوبال التعليمية غير متاحة لهذا الطالب حاليًا.")
     return access

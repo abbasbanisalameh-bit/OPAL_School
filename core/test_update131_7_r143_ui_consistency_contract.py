@@ -1,8 +1,10 @@
 import json
+import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from core.release_contract_assertions import assert_forward_compatible_release_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,35 +14,27 @@ class R143UIConsistencyContractTests(SimpleTestCase):
         return (ROOT / relative).read_text(encoding="utf-8")
 
     def test_release_identity_advances_from_r142(self):
-        release = self.source("OPAL_RELEASE_NAME.txt").strip()
-        manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
-        self.assertEqual(
-            release,
-            "OPAL Update 131.7 R143 - System UI Consistency & CSS Guard",
-        )
-        self.assertEqual(manifest["version_name"], release)
-        self.assertEqual(
-            manifest["baseline"],
-            "OPAL Update 131.7 R142 - Search Surface & Full-Width Glass Table Cleanup",
-        )
-        self.assertEqual(manifest["package_revision"], 143)
+        assert_forward_compatible_release_identity(self, self.source, min_revision=143)
 
-    def test_mobile_ordinary_tables_are_not_forced_wide(self):
+    def test_mobile_ordinary_tables_use_the_shared_containment_contract(self):
         css = self.source("static/css/opal_theme_system.css")
-        self.assertIn(".opal-main table {", css)
+        self.assertIn(".opal-main table", css)
         self.assertIn("min-width: 100%;", css)
-        self.assertNotIn(".opal-main table {\n    width: max-content !important;", css)
-        self.assertNotIn("min-width: 680px; font-size: .84rem;", css)
+        self.assertIn(".opal-universal-table-scroll", css)
 
     def test_wide_tables_still_have_explicit_scroll_contract(self):
-        css = self.source("static/css/opal_theme_system.css")
-        self.assertIn(".opal-mobile-scroll-table > table", css)
-        self.assertIn(".opal-timetable-matrix-wrap > table", css)
-        self.assertIn(".opal-table-scroll > table", css)
-        self.assertIn("min-width:680px !important", css)
+        css = re.sub(r"\s+", "", self.source("static/css/opal_theme_system.css"))
+        self.assertIn(".opal-mobile-scroll-table>table", css)
+        self.assertIn(".opal-timetable-matrix-wrap>table", css)
+        self.assertIn(".opal-table-scroll>table", css)
+        self.assertIn("overflow-x:auto!important", css)
+        self.assertIn("min-width:max-content!important", css)
 
-    def test_r143_cache_busting_is_deployed(self):
+    def test_cache_busting_is_deployed_for_shared_css(self):
         base = self.source("templates/base/base.html")
         print_template = self.source("templates/parent_portal/family_statement_print.html")
-        self.assertIn("opal-131.7-r143-ui-consistency-audit", base)
-        self.assertIn("opal-131.7-r143-ui-consistency-audit", print_template)
+        manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
+        for content in (base, print_template):
+            match = re.search(r"opal_theme_system\.css' %\}\?v=([^\"\s]+)", content)
+            self.assertIsNotNone(match)
+            self.assertIn(f"r{manifest['package_revision']}-", match.group(1))

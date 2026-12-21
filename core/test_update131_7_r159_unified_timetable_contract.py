@@ -1,9 +1,9 @@
 """R159 contract: timetable administration, official matrix, and live events share one screen."""
 from pathlib import Path
 import ast
-import json
-import re
 import unittest
+
+from core.release_contract_assertions import assert_forward_compatible_release_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,14 +57,10 @@ class R159UnifiedTimetableContractTests(unittest.TestCase):
         self.assertNotIn("else window.location.reload()", base)
 
     def test_release_identity_and_cache_keys(self):
-        manifest = json.loads(self.read("OPAL_UPDATE_MANIFEST.json"))
-        release_name = self.read("OPAL_RELEASE_NAME.txt").strip()
-        self.assertEqual(manifest["version"], self.read("OPAL_VERSION.txt").strip())
-        self.assertEqual(manifest["package_revision"], 159)
-        self.assertEqual(manifest["version_name"], release_name)
-        self.assertTrue(release_name.startswith("OPAL Update 131.7 R159 - "))
+        assert_forward_compatible_release_identity(self, self.read, min_revision=162)
         base = self.read("templates/base/base.html")
-        self.assertIn("r159-unified-timetable-workspace", base)
+        self.assertIn("r162-single-stylesheet-local-assets", base)
+        self.assertNotIn("r159-unified-timetable-workspace", base)
 
     def test_source_validator_enforces_the_unified_screen(self):
         validator = self.read("tools/validate_opal_update_131_source.py")

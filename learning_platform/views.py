@@ -12,14 +12,14 @@ from django.db import models, transaction
 from django.db.models import Avg, Count, Prefetch
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
-from accounts.workflow import is_management_user
+from accounts.workflow import is_platform_manager
 
 from core.client_ip import get_client_ip
 
@@ -229,7 +229,7 @@ def _manager_display_name(user):
 
 
 def _base_context(request, **extra):
-    erp_manager = request.user if is_management_user(request.user) else None
+    erp_manager = request.user if is_platform_manager(request.user) else None
     learning_account = get_learning_account(request)
     unread_notifications_count = 0
     if learning_account is not None:
@@ -257,8 +257,8 @@ def platform_manager_required(view_func):
     @login_required(login_url="login")
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
-        if not is_management_user(request.user):
-            raise PermissionDenied("هذه الصفحة متاحة لمدير OPAL ERP فقط.")
+        if not is_platform_manager(request.user):
+            raise PermissionDenied("هذه الصفحة متاحة لدور مدير النظام الفعّال في OPAL فقط.")
         return view_func(request, *args, **kwargs)
 
     return wrapped
@@ -2269,6 +2269,47 @@ def notification_list(request):
     )
 
 
+def _safe_learning_notification_destination(request, destination):
+    """Accept only resolvable local learning-platform routes."""
+    destination = (destination or "").strip()
+    if not destination or not destination.startswith("/") or destination.startswith("//"):
+        return None
+    if not url_has_allowed_host_and_scheme(
+        destination,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return None
+    parsed = urlparse(destination)
+    learning_prefix = reverse("learning_platform:landing")
+    if not parsed.path.startswith(learning_prefix):
+        return None
+    try:
+        match = resolve(parsed.path)
+    except Resolver404:
+        return None
+    if "learning_platform" not in match.namespaces:
+        return None
+    return destination
+
+
+@never_cache
+@learning_login_required
+def security_activity(request):
+    account = request.learning_account
+    latest_password_event = account.audit_events.filter(
+        action__in=[
+            LearningAuditEvent.Action.PASSWORD_RESET_COMPLETED,
+            LearningAuditEvent.Action.PASSWORD_RESET_BY_MANAGER,
+        ]
+    ).order_by("-created_at", "-pk").first()
+    return render(
+        request,
+        "learning_platform/security_activity.html",
+        _base_context(request, latest_password_event=latest_password_event),
+    )
+
+
 @learning_login_required
 @require_POST
 def notification_open(request, pk):
@@ -2285,11 +2326,11 @@ def notification_open(request, pk):
         entity_id=str(notification.pk),
         ip_address=_client_ip(request),
     )
-    target = notification.action_url or reverse("learning_platform:notification_list")
-    learning_prefix = reverse("learning_platform:landing")
-    if not target.startswith(learning_prefix):
-        target = reverse("learning_platform:notification_list")
-    return redirect(target)
+    target = _safe_learning_notification_destination(request, notification.action_url)
+    if target:
+        return redirect(target)
+    messages.info(request, "رابط هذا الإشعار قديم أو غير متاح؛ تم تسجيل قراءته وفتح مركز الإشعارات.")
+    return redirect("learning_platform:notification_list")
 
 
 @learning_login_required

@@ -4,13 +4,14 @@ A filename alone is not a permission: unreferenced files and unknown prefixes
 fail closed. The static file server is invoked only after this check.
 """
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import redirect
 from django.views.decorators.http import require_safe
 from django.views.static import serve
 
-from accounts.workflow import get_user_profile, is_management_user
+from accounts.workflow import get_user_profile, is_management_user, is_platform_manager
 
 
 def _school_scope(user, school_id):
@@ -23,16 +24,58 @@ def _school_scope(user, school_id):
     if teacher and teacher.is_active and teacher.school_id == school_id:
         return True
     from parent_portal.models import Family
-    return Family.objects.filter(user=user, is_active=True, school_id=school_id).exists()
+    return Family.objects.filter(
+        user=user,
+        is_active=True,
+        merged_into__isnull=True,
+        school_id=school_id,
+    ).exists()
+
+
+def _management_scope(user):
+    """Resolve explicit school/branch authorization; unassigned staff fail closed."""
+    from student_support.services import support_access_scope
+
+    try:
+        return support_access_scope(user)
+    except PermissionDenied:
+        return None
+
+
+def _management_scope_allows_branch(user, *, school_id, branch_id):
+    if user.is_superuser:
+        return True
+    scope = _management_scope(user)
+    if scope is None or scope.school.pk != school_id:
+        return False
+    if scope.is_schoolwide:
+        return True
+    return bool(scope.branch and branch_id and scope.branch.pk == branch_id)
+
+
+def _management_scope_allows_schoolwide(user, *, school_id):
+    if user.is_superuser:
+        return True
+    scope = _management_scope(user)
+    return bool(scope and scope.is_schoolwide and scope.school.pk == school_id)
+
+
+def _management_student_access(user, student):
+    if user.is_superuser:
+        return True
+    scope = _management_scope(user)
+    if scope is None:
+        return False
+    from student_support.services import student_is_visible_in_scope
+
+    return student_is_visible_in_scope(student, scope)
 
 
 def _student_access(user, student, *, allow_teacher=True):
     if is_management_user(user):
-        return any(
-            _school_scope(user, school_id)
-            for school_id in student.enrollments.filter(status="active").values_list("academic_year__school_id", flat=True).distinct()
-        )
-    if student.family_links.filter(is_active=True, family__is_active=True, family__user=user).exists():
+        return _management_student_access(user, student)
+    from parent_portal.workflow import student_is_authorized_for_parent
+    if student_is_authorized_for_parent(user, student):
         return True
     teacher = getattr(user, "teacher_profile", None) if allow_teacher else None
     return bool(
@@ -64,42 +107,81 @@ def _allowed(request, path):
             return _student_access(user, student)
         # Registration photos can precede the canonical student record.
         from admissions.models import StudentRegistration
-        registration = StudentRegistration.objects.filter(photo=path).first()
-        return bool(registration and user.is_authenticated and is_management_user(user)
-                    and _school_scope(user, registration.school_id))
+        registration = StudentRegistration.objects.select_related("branch", "section__branch").filter(photo=path).first()
+        if registration is None or not user.is_authenticated or not is_management_user(user):
+            return False
+        branch = registration.branch if registration.branch_id else (
+            registration.section.branch if registration.section_id else None
+        )
+        return _management_scope_allows_branch(
+            user,
+            school_id=registration.school_id,
+            branch_id=branch.pk if branch else None,
+        )
     if path.startswith("student_documents/"):
         document = StudentDocument.objects.select_related("student").filter(file=path).first()
         return bool(document and user.is_authenticated and _student_access(user, document.student, allow_teacher=False))
     if path.startswith("teachers/documents/"):
         document = TeacherDocument.objects.select_related("teacher").filter(file=path).first()
-        return bool(document and user.is_authenticated and (
-            (is_management_user(user) and _school_scope(user, document.teacher.school_id))
-            or document.teacher.user_id == user.pk
-        ))
+        if not document or not user.is_authenticated:
+            return False
+        teacher = document.teacher
+        if teacher.user_id == user.pk:
+            return True
+        return bool(
+            is_management_user(user)
+            and _management_scope_allows_branch(
+                user,
+                school_id=teacher.school_id,
+                branch_id=teacher.branch_id,
+            )
+        )
     if path.startswith("teachers/"):
         teacher = Teacher.objects.filter(photo=path).first()
-        return bool(teacher and user.is_authenticated and (
-            _school_scope(user, teacher.school_id) or teacher.user_id == user.pk
-        ))
+        if not teacher or not user.is_authenticated:
+            return False
+        if teacher.user_id == user.pk:
+            return True
+        if is_management_user(user):
+            return _management_scope_allows_branch(
+                user,
+                school_id=teacher.school_id,
+                branch_id=teacher.branch_id,
+            )
+        return _school_scope(user, teacher.school_id)
     if path.startswith("finance/"):
         if not user.is_authenticated or not is_management_user(user):
             return False
         expense = ExpenseEntry.objects.filter(invoice_file=path).first()
         canteen = CanteenTransaction.objects.filter(invoice_file=path).first()
-        return bool((expense and _school_scope(user, expense.school_id)) or
-                    (canteen and _school_scope(user, canteen.school_id)))
+        return bool(
+            (expense and _management_scope_allows_schoolwide(user, school_id=expense.school_id))
+            or (canteen and _management_scope_allows_schoolwide(user, school_id=canteen.school_id))
+        )
     if path.startswith("homework/"):
-        homework = Homework.objects.select_related("assignment__teacher", "assignment__section").filter(attachment=path).first()
+        homework = Homework.objects.select_related(
+            "assignment__teacher", "assignment__section", "assignment__academic_year"
+        ).filter(attachment=path).first()
         if not homework or not user.is_authenticated:
             return False
         assignment = homework.assignment
-        if is_management_user(user):
-            return _school_scope(user, assignment.teacher.school_id)
         if assignment.teacher.user_id == user.pk:
             return True
+        if is_management_user(user):
+            return _management_scope_allows_branch(
+                user,
+                school_id=assignment.academic_year.school_id,
+                branch_id=assignment.section.branch_id,
+            )
+        if not homework.is_active or not assignment.is_active:
+            return False
         from parent_portal.models import FamilyStudent
         return FamilyStudent.objects.filter(
-            family__user=user, family__is_active=True, is_active=True,
+            family__user=user,
+            family__is_active=True,
+            family__merged_into__isnull=True,
+            family__school_id=assignment.academic_year.school_id,
+            is_active=True,
             student__enrollments__section=assignment.section,
             student__enrollments__academic_year=assignment.academic_year,
             student__enrollments__status="active",
@@ -112,8 +194,9 @@ def _allowed(request, path):
         account = get_learning_account(request)
         if not lesson:
             return False
-        # OPAL staff can manage the same lessons from the existing ERP gateway.
-        if user.is_authenticated and is_management_user(user):
+        # General ERP management is not enough to bypass course scope; the
+        # separate LearningAccount permissions are checked below.
+        if user.is_authenticated and is_platform_manager(user):
             return True
         if not account:
             return False

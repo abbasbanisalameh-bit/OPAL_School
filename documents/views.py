@@ -3,14 +3,21 @@ from io import BytesIO
 
 import qrcode
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from admissions.services import active_school
-from enterprise_ops.permissions import management_required
+from enterprise_ops.permissions import management_required, superuser_required
 from enterprise_ops.services import audit
-from parent_portal.models import Family
+from parent_portal.models import FamilyStudent
+from parent_portal.access import family_has_out_of_scope_children, family_queryset_for_scope
+from student_support.services import (
+    financial_support_access_scope,
+    student_placement_snapshot,
+    support_access_scope,
+    visible_students_for_scope,
+)
 from students.models import Student
 from teachers.models import Teacher
 
@@ -33,17 +40,35 @@ def _qr_data_uri(text):
     return "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode("ascii")
 
 
+def _issued_document_queryset(scope):
+    documents = IssuedDocument.objects.filter(school=scope.school)
+    if not scope.is_schoolwide:
+        documents = documents.filter(branch=scope.branch)
+    return documents
+
+
+def _issue_branch_for_student(student, scope):
+    if not scope.is_schoolwide:
+        return scope.branch
+    return student_placement_snapshot(student, scope.school)["branch"]
+
+
 @management_required
 def document_list(request):
+    scope = support_access_scope(request.user)
     context = build_document_list_context(
+        scope=scope,
         query=request.GET.get("q", ""),
         document_type=request.GET.get("type", ""),
         status=request.GET.get("status", ""),
     )
+    context["scope"] = scope
+    context["show_unscoped_archive"] = request.user.is_superuser
+    context["can_manage_document_templates"] = request.user.is_superuser
     return render(request, "documents/document_list.html", context)
 
 
-@management_required
+@superuser_required
 def template_list(request):
     form = DocumentTemplateForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
@@ -54,7 +79,7 @@ def template_list(request):
     return render(request, "documents/template_list.html", {"form": form, "items": DocumentTemplate.objects.all()})
 
 
-@management_required
+@superuser_required
 def template_update(request, pk):
     item = get_object_or_404(DocumentTemplate, pk=pk)
     form = DocumentTemplateForm(request.POST or None, instance=item)
@@ -68,7 +93,10 @@ def template_update(request, pk):
 
 @management_required
 def document_settings(request):
-    school = active_school()
+    scope = support_access_scope(request.user)
+    if not scope.is_schoolwide:
+        raise PermissionDenied("تتطلب إعدادات الوثائق صلاحية على مستوى المدرسة.")
+    school = scope.school
     item = document_settings_for(school)
     form = DocumentSettingsForm(request.POST or None, instance=item)
     if request.method == "POST" and form.is_valid():
@@ -81,7 +109,7 @@ def document_settings(request):
     return render(request, "documents/settings.html", {"form": form, "school": school})
 
 
-def _issue_target(request, *, audience, target, back_url):
+def _issue_target(request, *, audience, target, back_url, scope, branch=None):
     extras = {
         "target_school": request.POST.get("target_school", "") or "المدرسة المحددة",
         "target_grade": request.POST.get("target_grade", "") or "الصف المحدد",
@@ -91,6 +119,7 @@ def _issue_target(request, *, audience, target, back_url):
         target=target,
         requested_template=request.GET.get("template", ""),
         extras=extras,
+        school=scope.school,
     )
     form = IssueDocumentForm(
         request.POST or None, audience=audience, initial=issue_context["initial"]
@@ -101,6 +130,7 @@ def _issue_target(request, *, audience, target, back_url):
             audience=audience,
             target=target,
             school=issue_context["school"],
+            branch=branch,
             auxiliary=issue_context["auxiliary"],
             user=request.user,
         )
@@ -122,27 +152,107 @@ def _issue_target(request, *, audience, target, back_url):
 
 @management_required
 def issue_student(request, student_id):
-    student = get_object_or_404(Student, pk=student_id)
-    return _issue_target(request, audience="student", target=student, back_url=reverse("students:student_360", args=[student.pk]))
-
+    scope = support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
+    branch = _issue_branch_for_student(student, scope)
+    return _issue_target(
+        request,
+        audience="student",
+        target=student,
+        back_url=reverse("students:student_360", args=[student.pk]),
+        scope=scope,
+        branch=branch,
+    )
 
 
 @management_required
 def issue_teacher(request, teacher_id):
-    teacher = get_object_or_404(Teacher, pk=teacher_id)
-    return _issue_target(request, audience="teacher", target=teacher, back_url=reverse("teachers:teacher_detail", args=[teacher.pk]))
+    scope = support_access_scope(request.user)
+    teachers = Teacher.objects.filter(school=scope.school)
+    if not scope.is_schoolwide:
+        teachers = teachers.filter(branch=scope.branch)
+    teacher = get_object_or_404(teachers, pk=teacher_id)
+    return _issue_target(
+        request,
+        audience="teacher",
+        target=teacher,
+        back_url=reverse("teachers:teacher_detail", args=[teacher.pk]),
+        scope=scope,
+        branch=teacher.branch if teacher.branch_id else None,
+    )
 
 
 @management_required
 def issue_guardian(request, guardian_id):
-    guardian = get_object_or_404(Family, pk=guardian_id, is_active=True)
-    return _issue_target(request, audience="guardian", target=guardian, back_url=reverse("parent_portal:family_detail", args=[guardian.pk]))
+    scope = financial_support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    guardian = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students),
+        pk=guardian_id,
+        is_active=True,
+    )
+    if family_has_out_of_scope_children(guardian, scope, visible_students=visible_students):
+        raise PermissionDenied("لا يمكن إصدار كشف للأسرة كاملة من حساب لا يرى جميع أبنائها.")
+    branch = scope.branch
+    if scope.is_schoolwide:
+        children = list(
+            FamilyStudent.objects.filter(family=guardian, is_active=True).select_related("student")
+        )
+        child_branches = [
+            student_placement_snapshot(link.student, scope.school)["branch"]
+            for link in children
+        ]
+        if child_branches and all(child_branches):
+            branch_ids = {item.pk for item in child_branches}
+            branch = child_branches[0] if len(branch_ids) == 1 else None
+        else:
+            branch = None
+    return _issue_target(
+        request,
+        audience="guardian",
+        target=guardian,
+        back_url=reverse("parent_portal:family_detail", args=[guardian.pk]),
+        scope=scope,
+        branch=branch,
+    )
+
+
+@superuser_required
+def unscoped_document_list(request):
+    """Give platform superusers a read-only queue for legacy rows lacking a school owner."""
+    documents = IssuedDocument.objects.filter(school__isnull=True).select_related(
+        "student", "teacher", "guardian", "template"
+    ).order_by("-issued_at", "-pk")[:1000]
+    return render(request, "documents/unscoped_document_list.html", {"documents": documents})
+
+
+@superuser_required
+def unscoped_document_detail(request, document_id):
+    """Inspect an unscoped historical record without exposing tenant mutations."""
+    document = get_object_or_404(
+        IssuedDocument.objects.filter(school__isnull=True).select_related(
+            "student", "teacher", "guardian", "issued_by", "template",
+            "cancelled_by", "replaces"
+        ),
+        pk=document_id,
+    )
+    verification_url = request.build_absolute_uri(reverse(
+        "documents:verify",
+        args=[document.document_number, document.verification_code],
+    ))
+    return render(request, "documents/document_detail.html", {
+        "document": document,
+        "qr_data_uri": _qr_data_uri(verification_url),
+        "verification_url": verification_url,
+        "read_only_unscoped": True,
+    })
 
 
 @management_required
 def document_detail(request, document_id):
+    scope = support_access_scope(request.user)
     document = get_object_or_404(
-        IssuedDocument.objects.select_related(
+        _issued_document_queryset(scope).select_related(
             "student", "teacher", "guardian", "issued_by", "template",
             "cancelled_by", "replaces"
         ), pk=document_id,
@@ -157,7 +267,8 @@ def document_detail(request, document_id):
 @management_required
 @require_POST
 def document_cancel(request, document_id):
-    document = get_object_or_404(IssuedDocument, pk=document_id)
+    scope = support_access_scope(request.user)
+    document = get_object_or_404(_issued_document_queryset(scope), pk=document_id)
     reason = request.POST.get("reason", "").strip()
     result = cancel_issued_document(document=document, reason=reason, user=request.user)
     if result == "already_cancelled":
@@ -173,7 +284,8 @@ def document_cancel(request, document_id):
 @management_required
 @require_POST
 def document_reissue(request, document_id):
-    old = get_object_or_404(IssuedDocument, pk=document_id)
+    scope = support_access_scope(request.user)
+    old = get_object_or_404(_issued_document_queryset(scope), pk=document_id)
     new = reissue_document(original=old, user=request.user)
     audit(request, "create", "documents.IssuedDocument", new.pk, f"إعادة إصدار بدل الوثيقة {old.document_number}")
     messages.success(request, f"تم إصدار وثيقة بديلة برقم {new.document_number}.")

@@ -9,11 +9,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from academics.models import Enrollment, Grade, Section, Subject
+from accounts.models import Role, UserProfile
 from accounting.models import FeeCategory, StudentInvoice, StudentPayment
 from attendance_v2.models import Attendance, AttendanceRegister
 from core.models import AcademicYear, Branch, School
 from exams.models import Exam, StudentMark
 from enterprise_ops.models import MonthlyServiceEvaluation
+from enterprise_ops.services import feedback_satisfaction_snapshot
 from parent_portal.models import Family
 from students.models import Student
 from teachers.models import Teacher
@@ -28,6 +30,16 @@ class DashboardPerformanceTests(TestCase):
             password="StrongPass123!",
             is_staff=True,
         )
+        self.dashboard_school = School.objects.create(name="مدرسة لوحة الاختبار")
+        manager_role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        UserProfile.objects.create(
+            user=self.admin,
+            school=self.dashboard_school,
+            role=manager_role,
+        )
 
     def test_snapshot_keeps_the_same_empty_metrics_with_bounded_queries(self):
         with CaptureQueriesContext(connection) as queries:
@@ -38,6 +50,26 @@ class DashboardPerformanceTests(TestCase):
         self.assertEqual(snapshot["total_invoices"], 0)
         self.assertEqual(snapshot["marks_count"], 0)
         self.assertEqual(len(snapshot["attendance_trend"]), 7)
+
+    def test_feedback_satisfaction_metrics_share_one_aggregate_query(self):
+        school = School.objects.create(name="مدرسة تجميع مؤشرات الرضا")
+        user = get_user_model().objects.create_user(username="satisfaction-aggregate-user")
+        MonthlyServiceEvaluation.objects.create(
+            user=user,
+            school=school,
+            period=timezone.localdate().replace(day=1),
+            teaching_quality_rating=5,
+            electronic_services_rating=4,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            snapshot = feedback_satisfaction_snapshot(school=school)
+
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(snapshot["feedback_total"], 1)
+        self.assertEqual(snapshot["teaching_rating_average"], 5.0)
+        self.assertEqual(snapshot["electronic_rating_average"], 4.0)
+        self.assertEqual(snapshot["both_positive_percent"], 100.0)
 
     def test_dashboard_uses_local_chart_library(self):
         self.client.force_login(self.admin)
@@ -83,7 +115,9 @@ class DashboardPerformanceTests(TestCase):
             electronic_services_rating=4,
         )
 
-        snapshot = _executive_snapshot()
+        self.admin.profile.school = school
+        self.admin.profile.save(update_fields=["school"])
+        snapshot = _executive_snapshot(school=school)
         self.assertEqual(snapshot["feedback_total"], 1)
         self.assertEqual(snapshot["teaching_rating_average"], 5.0)
         self.assertEqual(snapshot["electronic_rating_average"], 4.0)
@@ -98,8 +132,9 @@ class DashboardPerformanceTests(TestCase):
         response = self.client.get(reverse("dashboard:home"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "مؤشرات رضا المستخدمين")
-        self.assertContains(response, "ratingDistributionChart")
-        self.assertContains(response, "توزيع التقييمات")
+        self.assertContains(response, "data-opal-satisfaction-value")
+        self.assertContains(response, "100%")
+        self.assertContains(response, "80%")
 
     def test_optimized_snapshot_preserves_finance_marks_and_attendance_metrics(self):
         today = timezone.localdate()
@@ -186,7 +221,7 @@ class DashboardPerformanceTests(TestCase):
             status="absent",
         )
 
-        snapshot = _executive_snapshot()
+        snapshot = _executive_snapshot(school=school, academic_year=year)
 
         self.assertEqual(snapshot["total_invoices"], Decimal("90.00"))
         self.assertEqual(snapshot["paid_amount"], Decimal("30.00"))

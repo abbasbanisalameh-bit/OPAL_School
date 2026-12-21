@@ -149,5 +149,9 @@ def activate_academic_year(*, year):
 
     from core.academic_context import resolve_academic_context
 
-    resolve_academic_context(school=locked_year.school, persist=True)
+    resolve_academic_context(
+        school=locked_year.school,
+        persist=True,
+        preferred_year=locked_year,
+    )
     return locked_year

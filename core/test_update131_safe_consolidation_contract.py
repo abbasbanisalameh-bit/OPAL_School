@@ -89,15 +89,15 @@ class Update131SafeConsolidationContractTests(unittest.TestCase):
 
     def test_operation_catalogue_has_one_material_plan_entry(self):
         catalogue = source("core/workflow_catalog.py")
-        self.assertIn('_op("subjects", "academics", "المواد والخطة الدراسية"', catalogue)
+        self.assertIn('_op("subjects", "academics", "المواد الدراسية"', catalogue)
         self.assertNotIn('_op("curriculum"', catalogue)
-        self.assertIn('_op("timetable", "academics", "الجدول والمنشئ الذكي"', catalogue)
+        self.assertIn('_op("timetable", "academics", "الجدول الأسبوعي"', catalogue)
         self.assertNotIn('_op("smart-timetable"', catalogue)
         self.assertNotIn('"exam-analysis"', catalogue)
         gateway = source("templates/academics/academic_structure.html")
-        self.assertEqual(gateway.count("academics:subject_list"), 1)
-        self.assertEqual(gateway.count("timetable:dashboard"), 1)
-        self.assertEqual(gateway.count("exams:exam_list"), 1)
+        for route in ("academics:subject_list", "timetable:dashboard", "exams:exam_list"):
+            self.assertNotIn(route, gateway)
+            self.assertIn(route, catalogue)
 
     def test_teacher_attendance_is_exception_based(self):
         service = source("timetable/attendance_services.py")
@@ -123,7 +123,9 @@ class Update131SafeConsolidationContractTests(unittest.TestCase):
         js = source("static/js/opal_erp.js")
         self.assertIn('id="smart-builder"', template)
         self.assertIn('data-opal-instant-table="off"', template)
-        self.assertIn("bodyRows.length < 30", js)
+        self.assertIn("OPAL Update 121 + R152: Unified on-screen table experience", js)
+        self.assertNotIn("bodyRows.length < 30", js)
+        self.assertIn("table.opal-table", js)
         self.assertIn("opal-screen-only", css)
         self.assertIn("@media print", css)
 

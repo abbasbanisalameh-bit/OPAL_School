@@ -7,11 +7,12 @@ from .models import StudentInvoice, StudentPayment
 ZERO = Decimal("0.00")
 
 
-def build_student_statement_context(student, *, academic_year=None):
+def build_student_statement_context(student, *, academic_year=None, school=None):
     """Build the canonical read-only student statement context.
 
     The function preserves the current invoice/payment rules while giving the
-    accounting workflow one explicit entry point for the statement page.
+    accounting workflow one explicit entry point for the statement page. When
+    a school is supplied without an academic year, records remain tenant-scoped.
     """
     invoice_scope = StudentInvoice.objects.filter(student=student)
     payment_scope = StudentPayment.objects.filter(invoice__student=student, status="posted")
@@ -23,6 +24,17 @@ def build_student_statement_context(student, *, academic_year=None):
         )
         payment_scope = (
             payment_scope.filter(invoice__academic_year=academic_year)
+            .exclude(invoice__carry_forward_record__source_invoices__isnull=False)
+            .distinct()
+        )
+    elif school is not None:
+        invoice_scope = (
+            invoice_scope.filter(academic_year__school=school)
+            .exclude(carry_forward_record__source_invoices__isnull=False)
+            .distinct()
+        )
+        payment_scope = (
+            payment_scope.filter(invoice__academic_year__school=school)
             .exclude(invoice__carry_forward_record__source_invoices__isnull=False)
             .distinct()
         )

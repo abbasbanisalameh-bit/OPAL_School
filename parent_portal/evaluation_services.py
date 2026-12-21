@@ -8,7 +8,7 @@ CONFIDENCE_WEIGHT = 10
 MIN_TOP_RESPONSES = 5
 
 
-def teachers_for_family_students(students):
+def teachers_for_family_students(students, *, school=None):
     """Return the one official teacher list for a family's active students.
 
     The same assignment-based scope is used by the visible parent page and by
@@ -18,9 +18,14 @@ def teachers_for_family_students(students):
     from academics.models import Enrollment
     from teachers.models import TeacherAssignment
 
-    enrollments = list(Enrollment.objects.filter(
+    enrollments_qs = Enrollment.objects.filter(
         student__in=students, status="active", section__isnull=False
-    ).select_related("student", "section", "section__grade", "academic_year"))
+    )
+    if school is not None:
+        enrollments_qs = enrollments_qs.filter(academic_year__school=school)
+    enrollments = list(
+        enrollments_qs.select_related("student", "section", "section__grade", "academic_year")
+    )
     scope = None
     for enrollment in enrollments:
         row_scope = Q(academic_year_id=enrollment.academic_year_id, section_id=enrollment.section_id)

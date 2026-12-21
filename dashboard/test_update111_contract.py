@@ -12,13 +12,13 @@ class Update111NotificationLayerContractTests(SimpleTestCase):
         topbar_css = (self.root / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")
         main_css = (self.root / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")
 
-        topbar_match = re.search(r"\.opal-topbar-shell\{[^}]*z-index:(\d+)", topbar_css)
+        topbar_match = re.search(r"\.opal-topbar-shell\s*\{[^}]*z-index:\s*(\d+)", topbar_css, re.S)
         subnav_match = re.search(r"\.opal-module-subnav\s*\{[^}]*z-index:\s*(\d+)", main_css, re.S)
 
         self.assertIsNotNone(topbar_match)
         self.assertIsNotNone(subnav_match)
         self.assertGreater(int(topbar_match.group(1)), int(subnav_match.group(1)))
-        self.assertIn("isolation:isolate", topbar_css)
+        self.assertRegex(topbar_css, r"isolation\s*:\s*isolate")
 
     def test_notification_ancestors_do_not_clip_the_dropdown(self):
         css = (self.root / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")

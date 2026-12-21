@@ -107,9 +107,10 @@ class DirectStudentRegistrationForm(forms.ModelForm):
             "admin_discount_value": forms.NumberInput(attrs={"step": "0.01"}),
         }
 
-    def __init__(self, *args, school=None, academic_year=None, **kwargs):
+    def __init__(self, *args, school=None, academic_year=None, branch=None, sibling_students=None, **kwargs):
         self.school = school
         self.academic_year = academic_year
+        self.branch = branch
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             if isinstance(field.widget, forms.Select):
@@ -118,7 +119,21 @@ class DirectStudentRegistrationForm(forms.ModelForm):
                 field.widget.attrs.update({"class": "form-check-input"})
             else:
                 field.widget.attrs.update({"class": "form-control"})
-        self.fields["sibling_student"].queryset = Student.objects.filter(is_active=True).order_by("full_name")
+        if sibling_students is not None:
+            sibling_queryset = sibling_students.filter(
+                is_active=True,
+                family_links__is_active=True,
+                family_links__family__school=school,
+            )
+        elif school is not None:
+            sibling_queryset = Student.objects.filter(
+                is_active=True,
+                family_links__is_active=True,
+                family_links__family__school=school,
+            )
+        else:
+            sibling_queryset = Student.objects.none()
+        self.fields["sibling_student"].queryset = sibling_queryset.distinct().order_by("full_name")
         self.fields["sibling_student"].required = False
         self.fields["transport_route"].required = False
         self.fields["section"].required = False
@@ -145,11 +160,14 @@ class DirectStudentRegistrationForm(forms.ModelForm):
                 is_active=True,
                 id__in=configured_grade_ids,
             ).order_by("order", "name")
-            self.fields["section"].queryset = Section.objects.filter(
+            sections = Section.objects.filter(
                 academic_year=academic_year,
                 branch__school=school,
                 is_active=True,
-            ).select_related("grade").order_by("grade__order", "name")
+            )
+            if branch is not None:
+                sections = sections.filter(branch=branch)
+            self.fields["section"].queryset = sections.select_related("grade").order_by("grade__order", "name")
         else:
             self.fields["grade"].queryset = Grade.objects.none()
             self.fields["section"].queryset = Section.objects.none()
@@ -178,6 +196,8 @@ class DirectStudentRegistrationForm(forms.ModelForm):
             grade=grade,
             is_active=True,
         )
+        if self.branch is not None:
+            valid_sections = valid_sections.filter(branch=self.branch)
         if section and not valid_sections.filter(pk=section.pk).exists():
             self.add_error("section", "الشعبة المختارة لا تتبع هذا الصف أو العام الدراسي.")
         elif not section and valid_sections.count() == 1:

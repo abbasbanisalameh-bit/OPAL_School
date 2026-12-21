@@ -1,0 +1,6 @@
+{% extends "learning_platform/base.html" %}
+{% block title %}نشاط الأمان | منصة أوبال التعليمية{% endblock %}
+{% block content %}
+<section class="learning-page-hero"><div class="learning-container"><span>الحساب والحماية</span><h1>نشاط الأمان</h1><p>آخر تحديث معروف لكلمة المرور في حسابك التعليمي.</p></div></section>
+<section class="learning-section"><div class="learning-container"><article class="learning-card"><h2>تغيير كلمة المرور</h2>{% if latest_password_event %}<p>آخر تغيير مسجل: <strong>{{ latest_password_event.created_at|date:"Y-m-d H:i" }}</strong></p><p>النوع: {% if latest_password_event.action == 'password_reset_by_manager' %}إجراء من إدارة المنصة{% else %}استعادة كلمة المرور{% endif %}</p>{% else %}<p>لا يوجد تغيير مسجل لكلمة المرور ضمن سجل نشاط المنصة.</p>{% endif %}<p class="learning-muted">إذا لم تطلب هذا التغيير، تواصل مع إدارة المنصة فورًا ولا تشارك كلمة المرور المؤقتة.</p><a class="learning-button learning-button-ghost" href="{% url 'learning_platform:notification_list' %}">العودة إلى الإشعارات</a></article></div></section>
+{% endblock %}

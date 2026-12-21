@@ -7,7 +7,7 @@
             <div class="opal-topbar-announcement" title="{{ active_announcement.title }}: {{ active_announcement.message }}">
                 <i class="bi bi-megaphone-fill" aria-hidden="true"></i>
                 <div class="opal-topbar-ticker">
-                    <span style="animation-duration: {{ active_announcement.speed_seconds }}s;"><strong>{{ active_announcement.title }}</strong> — {{ active_announcement.message }}</span>
+                    <span class="opal-announcement-ticker" data-opal-announcement-speed="{{ active_announcement.speed_seconds|default:20 }}s"><strong>{{ active_announcement.title }}</strong> — {{ active_announcement.message }}</span>
                 </div>
             </div>
             {% endif %}

@@ -1,0 +1,14 @@
+{% extends "base/base.html" %}
+{% block title %}فتح متابعة طالب{% endblock %}
+{% block page_title %}فتح حالة متابعة{% endblock %}
+{% block page_subtitle %}إنشاء حالة يراجعها موظف، مع إسناد مهمة أولى وموعد واضح{% endblock %}
+{% block content %}
+<section class="opal-card mb-4"><div class="alert alert-info mb-0"><strong>مراجعة بشرية:</strong> إنشاء المتابعة لا يرسل رسائل إلى أولياء الأمور ولا يغيّر بيانات الطالب. {% if origin == 'student-alert' %}تم فتح النموذج من تنبيه في بطاقة الطالب.{% elif origin == 'data-quality' %}تم فتح النموذج من اقتراح جودة بيانات غير محسوم.{% endif %}</div></section>
+<section class="opal-card"><form method="post" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+  <div class="row g-3">
+    {% for field in form %}<div class="col-12 {% if field.name == 'summary' or field.name == 'private_notes' or field.name == 'initial_action' %}col-lg-6{% endif %}"><label class="form-label fw-bold" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}
+  </div>
+  <div class="d-flex flex-wrap gap-2 mt-4"><button class="btn btn-primary" type="submit"><i class="bi bi-check2-circle"></i> إنشاء الحالة وإسناد المهمة</button><a class="btn btn-outline-secondary" href="{% if fixed_student %}{% url 'students:student_360' fixed_student.pk %}{% else %}{% url 'student_support:case_list' %}{% endif %}">إلغاء</a></div>
+</form></section>
+{% endblock %}

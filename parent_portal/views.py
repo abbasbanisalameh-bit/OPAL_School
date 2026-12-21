@@ -2,26 +2,22 @@ from django.contrib import messages
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import PermissionDenied
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import Http404, HttpResponse
 import csv
 
-from .models import Family, FamilyStudent, TeacherMonthlyEvaluation
+from .models import FamilyStudent, TeacherMonthlyEvaluation
 from students.models import StudentNote
 from .services import ensure_family_account, reset_family_password
 from .services import update_family_identity
 from .receipt_services import build_guardian_receipt_history
-from .financial_services import build_guardian_annual_statement, guardian_financial_years
 from .forms import FamilyIdentityForm, ParentFamilyPersonalForm, ParentPhotoForm, ParentStudentPersonalForm
 from .permissions import parent_required
-from accounting.models import StudentInvoice
 from attendance_v2.models import Attendance
 from announcements.models import Announcement
-from exams.models import StudentMark
-from exams.services import student_marks_matrix
 from accounts.models import UserProfile
-from .academic_services import current_enrollment, homework_for_student, homework_rows_for_students, student_class_rank
+from .academic_services import current_enrollment, homework_for_student
 from .parent360 import build_parent360_context
 from .workflow import (
     build_dashboard_context,
@@ -33,16 +29,22 @@ from .workflow import (
     student_for_user_or_403,
     students_for_user,
 )
-from admissions.models import FeePaymentAllocation, FeePayment
 from enterprise_ops.permissions import management_required
 from enterprise_ops.services import audit
 from django.views.decorators.http import require_POST
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from core.models import AcademicYear
 from exams.services import semester_report
 from django.core.exceptions import ValidationError
 from .duplicate_services import guardian_duplicate_groups, merge_guardian_group
-from timetable.live_services import student_live_status
+from .access import family_children_for_scope, family_queryset_for_scope, family_has_out_of_scope_children
+from student_support.services import (
+    can_manage_financial_support,
+    financial_support_access_scope,
+    support_access_scope,
+    visible_students_for_scope,
+)
 from .financial_access import guardian_feature_allowed
 from .evaluation_services import teachers_for_family_students
 
@@ -98,8 +100,18 @@ def children(request):
     students = _normalized_students_for_user(request.user)
     if not students:
         return render(request, "parent_portal/no_profile.html")
-    marks_allowed = guardian_feature_allowed(_family_for_user(request.user), "marks")
-    return render(request, "parent_portal/children.html", {"cards": [build_student_card(s, marks_allowed=marks_allowed) for s in students]})
+    family = _family_for_user(request.user)
+    marks_allowed = guardian_feature_allowed(family, "marks")
+    return render(request, "parent_portal/children.html", {
+        "cards": [
+            build_student_card(
+                student,
+                marks_allowed=marks_allowed,
+                school=(family.school if family and family.school_id else None),
+            )
+            for student in students
+        ],
+    })
 
 
 @parent_required
@@ -108,8 +120,11 @@ def student_detail(request, student_id):
     if not students:
         return render(request, "parent_portal/no_profile.html")
     student = _student_or_403(request.user, student_id)
-    context = build_student_detail_context(student)
     family = _family_for_user(request.user)
+    context = build_student_detail_context(
+        student,
+        school=(family.school if family and family.school_id else None),
+    )
     if not guardian_feature_allowed(family, "marks"):
         context["marks"] = []
         context["financial_restriction"] = "النتائج محجوبة وفق السياسة المالية المحددة لهذا الحساب."
@@ -131,13 +146,28 @@ def attendance(request):
     students = _normalized_students_for_user(request.user)
     if not students:
         return render(request, "parent_portal/no_profile.html")
-    current_year = AcademicYear.objects.filter(is_current=True).order_by("-start_date").first()
+    authorized_students = students
+    selected_student_id = (request.GET.get("student") or "").strip()
+    selected_student = _student_or_403(request.user, selected_student_id) if selected_student_id else None
+    if selected_student is not None:
+        students = [selected_student]
+    selected_date = parse_date((request.GET.get("date") or "").strip())
+    family = _family_for_user(request.user)
+    year_scope = AcademicYear.objects.filter(is_current=True)
+    if family and family.school_id:
+        year_scope = year_scope.filter(school_id=family.school_id)
+    else:
+        year_scope = AcademicYear.objects.none()
+    current_year = year_scope.order_by("-start_date", "-pk").first()
     records_by_student = {student.pk: [] for student in students}
     counts_by_student = {student.pk: {"absent": 0, "departed": 0} for student in students}
     if current_year:
         records = Attendance.objects.filter(
             student__in=students, academic_year=current_year, status__in=["absent", "departed"]
-        ).select_related("student").order_by("-date", "-departure_time")
+        )
+        if selected_date:
+            records = records.filter(date=selected_date)
+        records = records.select_related("student").order_by("-date", "-departure_time")
         for record in records:
             records_by_student[record.student_id].append(record)
             counts_by_student[record.student_id][record.status] += 1
@@ -150,7 +180,11 @@ def attendance(request):
             "departed_count": counts_by_student[student.pk]["departed"],
         })
     return render(request, "parent_portal/attendance.html", {
-        "children": children, "current_year": current_year,
+        "children": children,
+        "students": authorized_students,
+        "current_year": current_year,
+        "selected_student": selected_student,
+        "selected_date": selected_date,
     })
 
 
@@ -159,9 +193,20 @@ def marks(request):
     students = _normalized_students_for_user(request.user)
     if not students:
         return render(request, "parent_portal/no_profile.html")
-    if not guardian_feature_allowed(_family_for_user(request.user), "marks"):
+    authorized_students = students
+    family = _family_for_user(request.user)
+    if not guardian_feature_allowed(family, "marks"):
         return render(request, "parent_portal/financial_restriction.html", {"feature": "النتائج والشهادات"})
-    current_year = AcademicYear.objects.filter(is_current=True).order_by("-start_date").first()
+    selected_student_id = (request.GET.get("student") or "").strip()
+    selected_student = _student_or_403(request.user, selected_student_id) if selected_student_id else None
+    if selected_student is not None:
+        students = [selected_student]
+    year_scope = AcademicYear.objects.filter(is_current=True)
+    if family and family.school_id:
+        year_scope = year_scope.filter(school_id=family.school_id)
+    else:
+        year_scope = AcademicYear.objects.none()
+    current_year = year_scope.order_by("-start_date", "-pk").first()
     selected_code = request.GET.get("semester", "first")
     if selected_code not in {"first", "second"}:
         selected_code = "first"
@@ -174,7 +219,12 @@ def marks(request):
             report = semester_report(student=student, academic_year=current_year, semester=selected_semester) if selected_semester else {"rows": [], "average": 0, "complete": False}
             children.append({"student": student, "report": report})
     return render(request, "parent_portal/marks.html", {
-        "children": children, "current_year": current_year, "selected_semester": selected_code,
+        "children": children,
+        "students": authorized_students,
+        "current_year": current_year,
+        "selected_semester": selected_code,
+        "selected_student": selected_student,
+        "selected_student_id": selected_student_id,
     })
 
 
@@ -183,9 +233,22 @@ def notes(request):
     students = _normalized_students_for_user(request.user)
     if not students:
         return render(request, "parent_portal/no_profile.html")
+    family = _family_for_user(request.user)
+    notes_queryset = StudentNote.objects.filter(student__in=students)
+    if family is None or family.school_id is None:
+        notes_queryset = notes_queryset.none()
+    else:
+        notes_queryset = notes_queryset.filter(
+            Q(
+                role="subject",
+                subject__academic_year__school=family.school,
+                author__teacher_profile__school=family.school,
+            )
+            | Q(role="homeroom", author__teacher_profile__school=family.school)
+            | Q(role="management", author__profile__school=family.school)
+        )
     notes = list(
-        StudentNote.objects.filter(student__in=students)
-        .select_related("student", "author", "subject")
+        notes_queryset.select_related("student", "author", "subject")
         .order_by("student__full_name", "-created_at")
     )
     grouped = {student.pk: [] for student in students}
@@ -207,8 +270,10 @@ def homework(request):
     selected_student = _student_or_403(request.user, student_id) if student_id else None
     items = []
     subjects = []
-    if selected_student:
-        enrollment = current_enrollment(selected_student)
+    family = _family_for_user(request.user)
+    school = family.school if family and family.school_id else None
+    if selected_student and school is not None:
+        enrollment = current_enrollment(selected_student, school=school)
         if enrollment and enrollment.section_id:
             from academics.models import Subject
             subjects = Subject.objects.filter(
@@ -216,7 +281,7 @@ def homework(request):
                 teacherassignment__section=enrollment.section,
                 teacherassignment__is_active=True,
             ).distinct().order_by("name")
-        items = homework_for_student(selected_student)
+        items = homework_for_student(selected_student, school=school)
         if subject_id:
             items = items.filter(assignment__subject_id=subject_id)
     return render(request, "parent_portal/homework.html", {
@@ -233,7 +298,10 @@ def teacher_evaluations(request):
         return render(request, "parent_portal/no_profile.html")
     today = timezone.localdate()
     period = today.replace(day=1)
-    rows = teachers_for_family_students(students)
+    rows = (
+        teachers_for_family_students(students, school=family.school)
+        if family.school_id else []
+    )
     evaluations = {
         item.teacher_id: item
         for item in TeacherMonthlyEvaluation.objects.filter(
@@ -278,6 +346,8 @@ def timetable(request):
     from academics.models import Enrollment, Subject
     from timetable.models import TimetableEntry
 
+    family = _family_for_user(request.user)
+    school = family.school if family and family.school_id else None
     student_id = request.GET.get("student", "")
     day = request.GET.get("day", "")
     subject_id = request.GET.get("subject", "")
@@ -285,12 +355,17 @@ def timetable(request):
     if student_id:
         selected_students = [student for student in students if str(student.pk) == student_id]
 
-    enrollments = Enrollment.objects.filter(
-        student__in=selected_students, status="active"
-    ).select_related("student", "section", "section__grade", "academic_year")
+    enrollment_scope = Enrollment.objects.filter(
+        student__in=students,
+        status="active",
+        academic_year__school=school,
+    ) if school is not None else Enrollment.objects.none()
+    enrollments = enrollment_scope.filter(student__in=selected_students).select_related(
+        "student", "section", "section__grade", "academic_year"
+    )
     rows = []
     all_matrix_entries = []
-    all_enrollments = Enrollment.objects.filter(student__in=students, status="active")
+    all_enrollments = enrollment_scope
     all_entry_scope = TimetableEntry.objects.filter(
         section_id__in=all_enrollments.values_list("section_id", flat=True),
         academic_year_id__in=all_enrollments.values_list("academic_year_id", flat=True),
@@ -333,11 +408,15 @@ def documents(request):
     students = _normalized_students_for_user(request.user)
     if not students:
         return render(request, "parent_portal/no_profile.html")
-    if not guardian_feature_allowed(_family_for_user(request.user), "documents"):
+    family = _family_for_user(request.user)
+    if not guardian_feature_allowed(family, "documents"):
         return render(request, "parent_portal/financial_restriction.html", {"feature": "الوثائق والشهادات"})
     records = []
-    if StudentIssuedDocument:
-        records = StudentIssuedDocument.objects.filter(student__in=students).select_related("student", "issued_document")[:100]
+    if StudentIssuedDocument and family and family.school_id:
+        records = StudentIssuedDocument.objects.filter(
+            student__in=students,
+            issued_document__school_id=family.school_id,
+        ).select_related("student", "issued_document")[:100]
     return render(request, "parent_portal/documents.html", {"records": records})
 
 
@@ -394,28 +473,50 @@ def account(request):
 
 @management_required
 def family_management(request):
+    scope = support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    child_links = FamilyStudent.objects.filter(
+        is_active=True,
+        student__in=visible_students,
+    ).select_related("student")
     families = (
-        Family.objects.filter(is_active=True, merged_into__isnull=True).select_related("user", "school")
-        .prefetch_related("children__student")
+        family_queryset_for_scope(scope, visible_students=visible_students)
+        .filter(is_active=True, merged_into__isnull=True)
+        .select_related("user", "school")
+        .prefetch_related(Prefetch("children", queryset=child_links, to_attr="visible_children"))
         .order_by("guardian_name", "phone", "id")
     )
-    return render(request, "parent_portal/family_management.html", {"families": families})
+    return render(request, "parent_portal/family_management.html", {
+        "families": families,
+        "can_review_duplicates": scope.is_schoolwide,
+        "scope": scope,
+    })
 
 
 @management_required
 def guardian_duplicates(request):
-    return render(request, "parent_portal/guardian_duplicates.html", {"groups": guardian_duplicate_groups()})
+    scope = support_access_scope(request.user)
+    if not scope.is_schoolwide:
+        raise PermissionDenied("فحص ودمج ملفات أولياء الأمور متاح لإدارة المدرسة المخولة فقط.")
+    return render(request, "parent_portal/guardian_duplicates.html", {
+        "groups": guardian_duplicate_groups(scope),
+        "scope": scope,
+    })
 
 
 @management_required
 @require_POST
 def guardian_duplicate_merge(request):
+    scope = support_access_scope(request.user)
+    if not scope.is_schoolwide:
+        raise PermissionDenied("دمج ملفات أولياء الأمور متاح لإدارة المدرسة المخولة فقط.")
     ids = [value for value in request.POST.get("family_ids", "").split(",") if value.strip().isdigit()]
     try:
         canonical, count = merge_guardian_group(
             family_ids=ids,
             canonical_id=int(request.POST.get("canonical_id", "0")),
             user=request.user,
+            scope=scope,
         )
     except (ValidationError, ValueError) as exc:
         messages.error(request, getattr(exc, "messages", [str(exc)])[0])
@@ -425,25 +526,61 @@ def guardian_duplicate_merge(request):
     return redirect("parent_portal:guardian_duplicates")
 
 
-def _family_finance_context(family):
-    return build_family_finance_context(family)
+def _family_finance_context(family, *, students=None, school=None):
+    return build_family_finance_context(family, students=students, school=school)
 
 
 @management_required
 def family_detail(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
-    context = _family_finance_context(family)
-    context.update({"can_print_receipts": True, "receipt_family_pk": family.pk})
+    scope = support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    can_view_financial = can_manage_financial_support(request.user)
+    can_manage_family_identity = not family_has_out_of_scope_children(
+        family, scope, visible_students=visible_students
+    )
+    if can_view_financial:
+        context = _family_finance_context(
+            family,
+            students=visible_students,
+            school=scope.school,
+        )
+    else:
+        links = list(family_children_for_scope(family, scope, visible_students=visible_students))
+        context = {
+            "family": family,
+            "links": links,
+            "totals": {"students_count": len(links)},
+        }
+    context.update({
+        "can_manage_financial_support": can_view_financial,
+        "can_manage_family_identity": can_manage_family_identity,
+        "can_print_receipts": can_view_financial,
+        "receipt_family_pk": family.pk,
+    })
     return render(request, "parent_portal/family_detail.html", context)
 
 
 @management_required
 def family_receipt_print(request, pk, source_type, receipt_pk):
-    family = get_object_or_404(Family.objects.select_related("school"), pk=pk)
+    scope = financial_support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("school"),
+        pk=pk,
+    )
     if source_type not in {"fee", "accounting"}:
         raise Http404("نوع الإيصال غير معروف.")
+    out_of_scope_children = family_has_out_of_scope_children(
+        family, scope, visible_students=visible_students
+    )
     history = build_guardian_receipt_history(
-        [link.student for link in FamilyStudent.objects.filter(family=family, is_active=True).select_related("student")]
+        [link.student for link in family_children_for_scope(family, scope, visible_students=visible_students)],
+        include_family_fee_payments=not out_of_scope_children,
+        school=scope.school,
     )
     receipt = next(
         (item for item in history if item.get("source_type") == source_type and item.get("source_id") == receipt_pk),
@@ -456,8 +593,18 @@ def family_receipt_print(request, pk, source_type, receipt_pk):
 
 @management_required
 def family_update(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
+    scope = support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    if family_has_out_of_scope_children(family, scope, visible_students=visible_students):
+        raise PermissionDenied("لا يمكن تعديل هوية أسرة تضم أبناء خارج نطاق المدرسة أو الفرع المصرح.")
+    can_view_financial = can_manage_financial_support(request.user)
     form = FamilyIdentityForm(request.POST or None, instance=family)
+    if not can_view_financial:
+        form.fields.pop("financial_policy", None)
     if request.method == "POST" and form.is_valid():
         try:
             update_family_identity(
@@ -472,7 +619,7 @@ def family_update(request, pk):
             message = getattr(exc, "messages", None)
             form.add_error(None, message[0] if message else str(exc))
         else:
-            if family.financial_policy != form.cleaned_data["financial_policy"]:
+            if can_view_financial and "financial_policy" in form.cleaned_data and family.financial_policy != form.cleaned_data["financial_policy"]:
                 family.financial_policy = form.cleaned_data["financial_policy"]
                 family.save(update_fields=["financial_policy", "updated_at"])
             messages.success(request, "تم تحديث المصدر الرسمي لبيانات ولي الأمر ومزامنة الأبناء.")
@@ -482,13 +629,33 @@ def family_update(request, pk):
 
 @management_required
 def family_statement_print(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
-    return render(request, "parent_portal/family_statement_print.html", _family_finance_context(family))
+    scope = financial_support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    return render(
+        request,
+        "parent_portal/family_statement_print.html",
+        _family_finance_context(
+            family,
+            students=visible_students,
+            school=scope.school,
+        ),
+    )
 
 
 @management_required
 def family_account_create(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
+    scope = support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    if family_has_out_of_scope_children(family, scope, visible_students=visible_students):
+        raise PermissionDenied("لا يمكن إنشاء حساب لأسرة تضم أبناء خارج نطاق المدرسة أو الفرع المصرح.")
     if request.method != "POST":
         return redirect("parent_portal:family_detail", pk=family.pk)
     user, password, created = ensure_family_account(family)
@@ -500,7 +667,14 @@ def family_account_create(request, pk):
 
 @management_required
 def family_account_reset(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
+    scope = support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    if family_has_out_of_scope_children(family, scope, visible_students=visible_students):
+        raise PermissionDenied("لا يمكن إعادة تعيين حساب لأسرة تضم أبناء خارج نطاق المدرسة أو الفرع المصرح.")
     if request.method != "POST":
         return redirect("parent_portal:family_detail", pk=family.pk)
     user, password = reset_family_password(family)
@@ -509,8 +683,17 @@ def family_account_reset(request, pk):
 
 @management_required
 def family_statement_csv(request, pk):
-    family = get_object_or_404(Family.objects.select_related("user", "school"), pk=pk)
-    context = _family_finance_context(family)
+    scope = financial_support_access_scope(request.user)
+    visible_students = visible_students_for_scope(scope)
+    family = get_object_or_404(
+        family_queryset_for_scope(scope, visible_students=visible_students).select_related("user", "school"),
+        pk=pk,
+    )
+    context = _family_finance_context(
+        family,
+        students=visible_students,
+        school=scope.school,
+    )
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="guardian-{family.pk}-statement.csv"'
     response.write("\ufeff")

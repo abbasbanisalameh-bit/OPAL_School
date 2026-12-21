@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.db.models import Q
+
 from academics.models import Enrollment, Grade
 
 from .models import StudentMark
@@ -45,6 +47,15 @@ def student_rankings(*, academic_year, section=None, grade=None, guardian=False)
         exam__status__in=statuses,
         exam__is_active=True,
     )
+    if grade is not None:
+        marks = marks.filter(exam__grade=grade)
+    if section is not None:
+        # Section rankings include exams explicitly assigned to that section
+        # and legacy grade-wide exams, but never a mark recorded in a sibling
+        # section of the same school year.
+        marks = marks.filter(exam__grade=section.grade).filter(
+            Q(exam__section=section) | Q(exam__section__isnull=True)
+        )
     for row in normalized_mark_rows(marks):
         bucket = by_student.get(row["student_id"])
         if bucket is not None:
@@ -92,8 +103,13 @@ def top_students_by_grade(*, academic_year, rank_limit=3):
     return results
 
 
-def student_class_rank(student):
-    enrollment = Enrollment.objects.filter(student=student, status="active").select_related(
+def student_class_rank(student, *, school=None, branch=None):
+    enrollments = Enrollment.objects.filter(student=student, status="active")
+    if school is not None:
+        enrollments = enrollments.filter(academic_year__school=school)
+    if branch is not None:
+        enrollments = enrollments.filter(section__branch=branch)
+    enrollment = enrollments.select_related(
         "academic_year", "grade", "section"
     ).order_by("-academic_year__start_date", "-pk").first()
     if not enrollment or not enrollment.section_id:

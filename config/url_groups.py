@@ -9,6 +9,7 @@ PRIMARY_URLPATTERNS = [
     path("mobile/api/v1/", include("core.mobile_api_urls")),
     path("learning/", include("learning_platform.urls")),
     path("students/", include("students.urls")),
+    path("student-support/", include("student_support.urls")),
     path("parent/", include("parent_portal.urls")),
 ]
 

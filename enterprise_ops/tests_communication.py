@@ -6,12 +6,14 @@ from django.urls import reverse
 
 from announcements.models import Announcement
 from academics.models import Enrollment, Grade, Section, Subject
+from accounts.models import Role, UserProfile
 from core.models import AcademicYear, Branch, School
 from parent_portal.models import Family, FamilyStudent
 from students.models import Student
 from teachers.models import Teacher, TeacherAssignment
 
 from .evaluation_services import monthly_evaluation_prompt_for_user, submit_monthly_evaluations
+from .services import management_recipients
 from .models import BroadcastMessage, FeedbackTicket, MonthlyServiceEvaluation, Notification
 from parent_portal.models import TeacherMonthlyEvaluation
 
@@ -21,6 +23,11 @@ class CommunicationCenterTests(TestCase):
         self.school = School.objects.create(name="مدرسة التواصل", is_active=True)
         self.branch = Branch.objects.create(school=self.school, name="الرئيسي", is_main=True)
         self.manager = User.objects.create_user("communication_manager", is_staff=True)
+        manager_role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        UserProfile.objects.create(user=self.manager, school=self.school, role=manager_role)
         self.teacher_user = User.objects.create_user("communication_teacher")
         self.teacher = Teacher.objects.create(
             user=self.teacher_user,
@@ -174,6 +181,60 @@ class CommunicationCenterTests(TestCase):
         self.assertFalse(Notification.objects.filter(recipient=self.parent_user, title="تنبيه مباشر").exists())
 
 
+    def test_management_recipients_are_limited_to_the_notification_tenant(self):
+        other_school = School.objects.create(name="مدرسة أخرى")
+        other_branch = Branch.objects.create(school=other_school, name="فرع آخر")
+        same_school_other_branch = Branch.objects.create(school=self.school, name="فرع ثان")
+        accountant_role = Role.objects.create(code="accountant", name="محاسب")
+        principal_role = Role.objects.create(code="principal", name="مدير المدرسة")
+        system_role = Role.objects.create(code="super_admin", name="مدير النظام")
+
+        scoped_user = User.objects.create_user("scoped_accountant")
+        UserProfile.objects.create(
+            user=scoped_user,
+            school=self.school,
+            branch=self.branch,
+            role=accountant_role,
+        )
+        same_school_user = User.objects.create_user("same_school_accountant")
+        UserProfile.objects.create(
+            user=same_school_user,
+            school=self.school,
+            role=accountant_role,
+        )
+        principal = User.objects.create_user("school_principal")
+        UserProfile.objects.create(user=principal, school=self.school, role=principal_role)
+        other_branch_user = User.objects.create_user("other_branch_accountant")
+        UserProfile.objects.create(
+            user=other_branch_user,
+            school=self.school,
+            branch=same_school_other_branch,
+            role=accountant_role,
+        )
+        other_school_user = User.objects.create_user("other_school_accountant")
+        UserProfile.objects.create(
+            user=other_school_user,
+            school=other_school,
+            branch=other_branch,
+            role=accountant_role,
+        )
+        platform_admin = User.objects.create_user("platform_admin")
+        UserProfile.objects.create(user=platform_admin, role=system_role)
+        unscoped_staff = User.objects.create_user("unscoped_staff", is_staff=True)
+
+        recipients = set(
+            management_recipients(school=self.school, branch=self.branch).values_list("pk", flat=True)
+        )
+
+        self.assertIn(scoped_user.pk, recipients)
+        self.assertIn(same_school_user.pk, recipients)
+        self.assertIn(principal.pk, recipients)
+        self.assertIn(platform_admin.pk, recipients)
+        self.assertNotIn(other_branch_user.pk, recipients)
+        self.assertNotIn(other_school_user.pk, recipients)
+        self.assertIn(self.manager.pk, recipients)
+        self.assertNotIn(unscoped_staff.pk, recipients)
+
     def test_management_communication_dashboard_shows_satisfaction_summary(self):
         TeacherMonthlyEvaluation.objects.create(
             family=self.family,
@@ -200,7 +261,7 @@ class CommunicationCenterTests(TestCase):
         self.assertEqual(dashboard.context["feedback_total"], 1)
         self.assertEqual(dashboard.context["teacher_evaluation_total"], 1)
         self.assertEqual(dashboard.context["feedback_parent_responses"], 1)
-        self.assertContains(dashboard, "opal-overview-meter")
+        self.assertContains(dashboard, "opal-satisfaction-ring")
 
     def test_reports_audit_and_announcement_management_are_available(self):
         for user in (self.teacher_user, self.parent_user):

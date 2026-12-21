@@ -49,33 +49,8 @@ def feedback_satisfaction_snapshot(queryset=None, today=None, school=None):
             )
         return query
 
-    def rating_metrics(field, submitted_field):
-        qs = base.exclude(**{f"{field}__isnull": True})
-        recent_q = submitted_period_q(submitted_field, recent_start)
-        previous_q = submitted_period_q(submitted_field, previous_start, recent_start)
-        metrics = {
-            "total": Count("id"),
-            "average": Avg(field),
-            "positive": Count("id", filter=Q(**{f"{field}__gte": 4})),
-            "recent_total": Count("id", filter=recent_q),
-            "recent_average": Avg(field, filter=recent_q),
-            "previous_total": Count("id", filter=previous_q),
-            "previous_average": Avg(field, filter=previous_q),
-        }
-        for score_value in range(1, 6):
-            metrics[f"score_{score_value}"] = Count("id", filter=Q(**{field: score_value}))
-        return qs.aggregate(**metrics)
-
-    teaching = rating_metrics("teaching_quality_rating", "teaching_quality_submitted_at")
-    electronic = rating_metrics("electronic_services_rating", "electronic_services_submitted_at")
-    teaching_total = teaching["total"] or 0
-    electronic_total = electronic["total"] or 0
-    rating_observations = teaching_total + electronic_total
-
-    participation_qs = base.filter(
-        Q(teaching_quality_rating__isnull=False)
-        | Q(electronic_services_rating__isnull=False)
-    )
+    teaching_field = "teaching_quality_rating"
+    electronic_field = "electronic_services_rating"
     recent_participation_q = (
         Q(teaching_quality_submitted_at__date__gte=recent_start)
         | Q(electronic_services_submitted_at__date__gte=recent_start)
@@ -85,18 +60,91 @@ def feedback_satisfaction_snapshot(queryset=None, today=None, school=None):
             created_at__date__gte=recent_start,
         )
     )
-    feedback_total = participation_qs.count()
-    feedback_recent_total = participation_qs.filter(recent_participation_q).count()
-
-    paired_qs = base.filter(
+    participation_q = (
+        Q(teaching_quality_rating__isnull=False)
+        | Q(electronic_services_rating__isnull=False)
+    )
+    paired_q = Q(
         teaching_quality_rating__isnull=False,
         electronic_services_rating__isnull=False,
     )
-    paired_total = paired_qs.count()
-    both_positive = paired_qs.filter(
-        teaching_quality_rating__gte=4,
-        electronic_services_rating__gte=4,
-    ).count()
+    aggregate_fields = {}
+    for prefix, field, submitted_field in (
+        ("teaching", teaching_field, "teaching_quality_submitted_at"),
+        ("electronic", electronic_field, "electronic_services_submitted_at"),
+    ):
+        non_null = Q(**{f"{field}__isnull": False})
+        recent_q = submitted_period_q(submitted_field, recent_start)
+        previous_q = submitted_period_q(submitted_field, previous_start, recent_start)
+        aggregate_fields.update({
+            f"{prefix}_total": Count("id", filter=non_null, distinct=True),
+            f"{prefix}_average": Avg(field, filter=non_null),
+            f"{prefix}_positive": Count(
+                "id", filter=non_null & Q(**{f"{field}__gte": 4}), distinct=True
+            ),
+            f"{prefix}_recent_total": Count(
+                "id", filter=non_null & recent_q, distinct=True
+            ),
+            f"{prefix}_recent_average": Avg(field, filter=non_null & recent_q),
+            f"{prefix}_previous_total": Count(
+                "id", filter=non_null & previous_q, distinct=True
+            ),
+            f"{prefix}_previous_average": Avg(field, filter=non_null & previous_q),
+        })
+        for score_value in range(1, 6):
+            aggregate_fields[f"{prefix}_score_{score_value}"] = Count(
+                "id",
+                filter=non_null & Q(**{field: score_value}),
+                distinct=True,
+            )
+
+    aggregate_fields.update({
+        "feedback_total": Count("id", filter=participation_q, distinct=True),
+        "feedback_recent_total": Count(
+            "id", filter=participation_q & recent_participation_q, distinct=True
+        ),
+        "paired_total": Count("id", filter=paired_q, distinct=True),
+        "both_positive": Count(
+            "id",
+            filter=paired_q & Q(
+                teaching_quality_rating__gte=4,
+                electronic_services_rating__gte=4,
+            ),
+            distinct=True,
+        ),
+        "teacher_responses": Count(
+            "id",
+            filter=participation_q & Q(user__teacher_profile__isnull=False),
+            distinct=True,
+        ),
+        "parent_responses": Count(
+            "id",
+            filter=participation_q & Q(user__family_account__isnull=False),
+            distinct=True,
+        ),
+    })
+    aggregate = base.aggregate(**aggregate_fields)
+    teaching = {
+        key: aggregate[f"teaching_{key}"]
+        for key in (
+            "total", "average", "positive", "recent_total", "recent_average",
+            "previous_total", "previous_average", *(f"score_{value}" for value in range(1, 6)),
+        )
+    }
+    electronic = {
+        key: aggregate[f"electronic_{key}"]
+        for key in (
+            "total", "average", "positive", "recent_total", "recent_average",
+            "previous_total", "previous_average", *(f"score_{value}" for value in range(1, 6)),
+        )
+    }
+    teaching_total = teaching["total"] or 0
+    electronic_total = electronic["total"] or 0
+    rating_observations = teaching_total + electronic_total
+    feedback_total = aggregate["feedback_total"] or 0
+    feedback_recent_total = aggregate["feedback_recent_total"] or 0
+    paired_total = aggregate["paired_total"] or 0
+    both_positive = aggregate["both_positive"] or 0
 
     def score(value):
         return round(float(value or 0), 2)
@@ -164,8 +212,8 @@ def feedback_satisfaction_snapshot(queryset=None, today=None, school=None):
         "paired_feedback_total": paired_total,
         "teaching_rating_distribution": [teaching[f"score_{value}"] or 0 for value in range(1, 6)],
         "electronic_rating_distribution": [electronic[f"score_{value}"] or 0 for value in range(1, 6)],
-        "feedback_teacher_responses": participation_qs.filter(user__teacher_profile__isnull=False).count(),
-        "feedback_parent_responses": participation_qs.filter(user__family_account__isnull=False).count(),
+        "feedback_teacher_responses": aggregate["teacher_responses"] or 0,
+        "feedback_parent_responses": aggregate["parent_responses"] or 0,
         "feedback_recent_overall_average": recent_overall,
         "feedback_trend_available": trend_available,
         "feedback_trend_delta": trend_delta,
@@ -258,18 +306,44 @@ def notify(recipient, title, message="", level="info", link="", event_key="", so
         return None
 
 
-def management_recipients():
+def management_recipients(*, school=None, branch=None):
     from django.db.models import Q
 
-    return User.objects.filter(is_active=True).filter(
+    recipients = User.objects.filter(is_active=True).filter(
         Q(is_staff=True)
         | Q(is_superuser=True)
         | Q(profile__role__code__in={"super_admin", "school_owner", "principal", "accountant", "secretary"})
-    ).distinct()
+    )
+    school_id = getattr(school, "pk", school)
+    branch_id = getattr(branch, "pk", branch)
+    if school_id is None and branch_id is not None:
+        school_id = getattr(getattr(branch, "school", None), "pk", None)
+
+    platform_wide = Q(is_superuser=True) | Q(profile__role__code="super_admin")
+    if school_id is not None:
+        recipients = recipients.filter(
+            platform_wide
+            | Q(profile__school_id=school_id)
+            | Q(profile__branch__school_id=school_id)
+        )
+    if branch_id is not None:
+        if school_id is None:
+            branch_scope = platform_wide | Q(profile__branch_id=branch_id)
+        else:
+            branch_scope = (
+                platform_wide
+                | Q(profile__branch_id=branch_id, profile__branch__school_id=school_id)
+                | Q(profile__school_id=school_id, profile__branch__isnull=True)
+            )
+        recipients = recipients.filter(branch_scope)
+    return recipients.distinct()
 
 
-def notify_management(title, message="", level="info", link="", exclude_user=None, event_key=""):
-    qs = management_recipients()
+def notify_management(
+    title, message="", level="info", link="", exclude_user=None, event_key="",
+    school=None, branch=None,
+):
+    qs = management_recipients(school=school, branch=branch)
     if exclude_user:
         qs = qs.exclude(pk=exclude_user.pk)
     return [
@@ -278,7 +352,7 @@ def notify_management(title, message="", level="info", link="", exclude_user=Non
     ]
 
 
-def notify_management_batch(items, *, exclude_user=None):
+def notify_management_batch(items, *, exclude_user=None, school=None, branch=None):
     """Create many management notifications without query-per-item loops.
 
     ``notify_management`` remains the canonical helper for a single event.
@@ -303,7 +377,7 @@ def notify_management_batch(items, *, exclude_user=None):
         return 0
 
     try:
-        recipients = management_recipients()
+        recipients = management_recipients(school=school, branch=branch)
         if exclude_user:
             recipients = recipients.exclude(pk=exclude_user.pk)
         recipient_ids = list(recipients.values_list("pk", flat=True))
@@ -391,7 +465,8 @@ def models_q_for_all_system_users():
 def send_broadcast_notifications(message):
     recipients = list(broadcast_recipients(message))
     level = "warning" if message.message_type == "teacher_alert" else "info"
-    link = "/enterprise/notifications/"
+    from django.urls import reverse
+    link = reverse("enterprise_ops:broadcast_open", args=[message.pk])
     with transaction.atomic():
         for recipient in recipients:
             notify(

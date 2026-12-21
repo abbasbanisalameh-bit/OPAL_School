@@ -64,10 +64,12 @@ def resolve_current_year_for_student(student, academic_year=None):
 
 def _previous_invoice_queryset(*, student=None, school=None, academic_year=None):
     current_year = academic_year
-    if current_year is None and student is not None:
-        current_year = resolve_current_year_for_student(student)
+    if current_year is not None and school is not None and current_year.school_id != school.pk:
+        current_year = None
     if current_year is None and school is not None:
         current_year = current_academic_year(school=school)
+    if current_year is None and student is not None and school is None:
+        current_year = resolve_current_year_for_student(student)
 
     qs = (
         StudentInvoice.objects.exclude(status="cancelled")
@@ -141,8 +143,12 @@ def _grade_map(student, year_ids):
     return mapping
 
 
-def student_previous_debt_snapshot(student, *, academic_year=None):
-    invoices_qs, current_year = _previous_invoice_queryset(student=student, academic_year=academic_year)
+def student_previous_debt_snapshot(student, *, academic_year=None, school=None):
+    invoices_qs, current_year = _previous_invoice_queryset(
+        student=student,
+        academic_year=academic_year,
+        school=school,
+    )
     invoices = list(invoices_qs)
     grade_map = _grade_map(student, {invoice.academic_year_id for invoice in invoices})
     years = defaultdict(lambda: {"invoices": [], "total": ZERO})
@@ -192,11 +198,14 @@ def student_previous_debt_snapshot(student, *, academic_year=None):
     }
 
 
-def _guardian_link_map(student_ids):
+def _guardian_link_map(student_ids, *, school):
+    links = FamilyStudent.objects.filter(
+        student_id__in=student_ids,
+        is_active=True,
+    ).filter(Q(family__school=school) | Q(family__school__isnull=True))
     return {
         link.student_id: link.family
-        for link in FamilyStudent.objects.filter(student_id__in=student_ids, is_active=True)
-        .select_related("family")
+        for link in links.select_related("family")
     }
 
 
@@ -258,7 +267,7 @@ def previous_debt_guardian_report(*, school, academic_year=None):
     invoices_qs, current_year = _previous_invoice_queryset(school=school, academic_year=academic_year)
     invoices = list(invoices_qs)
     student_ids = {invoice.student_id for invoice in invoices}
-    families = _guardian_link_map(student_ids)
+    families = _guardian_link_map(student_ids, school=school)
 
     student_invoice_rows = defaultdict(list)
     year_ids_by_student = defaultdict(set)
@@ -471,7 +480,7 @@ def previous_debt_receipt_breakdown(fee_payment):
 
 @transaction.atomic
 def create_previous_debt_payment(
-    *, student, amount, user, payment_method, operation_token, notes="", academic_year=None
+    *, student, amount, user, payment_method, operation_token, notes="", academic_year=None, school=None
 ):
     try:
         amount = money(amount)
@@ -482,15 +491,37 @@ def create_previous_debt_payment(
     if payment_method not in {value for value, _label in ACTIVE_PAYMENT_METHOD_CHOICES}:
         raise ValidationError("اختر طريقة دفع صحيحة.")
 
-    existing = FeePayment.objects.filter(operation_token=operation_token).first()
-    if existing:
-        return existing
-
-    current_year = resolve_current_year_for_student(student, academic_year=academic_year)
+    if school is None and academic_year is not None:
+        school = academic_year.school
+    if school is not None and academic_year is not None and academic_year.school_id != school.pk:
+        raise ValidationError("العام الدراسي لا يتبع المدرسة المحددة للدفعة.")
+    if school is not None:
+        current_year = academic_year or current_academic_year(school=school)
+    else:
+        current_year = resolve_current_year_for_student(student, academic_year=academic_year)
     if current_year is None:
         raise ValidationError("لا يوجد عام دراسي حالي لتحديد متبقيات الرسوم السابقة.")
 
-    invoices_qs, _ = _previous_invoice_queryset(student=student, academic_year=current_year)
+    existing = FeePayment.objects.filter(operation_token=operation_token).first()
+    if existing:
+        if existing.school_id != current_year.school_id:
+            raise ValidationError("معرف العملية مستخدم في مدرسة أخرى.")
+        if (
+            existing.main_student_id != student.pk
+            or existing.scope != "single"
+            or existing.payment_period != "previous"
+            or existing.total_amount != amount
+            or existing.payment_method != payment_method
+            or existing.allocations.exclude(student_id=student.pk).exists()
+        ):
+            raise ValidationError("معرف العملية مستخدم لدفعة أخرى أو ببيانات مختلفة.")
+        return existing
+
+    invoices_qs, _ = _previous_invoice_queryset(
+        student=student,
+        academic_year=current_year,
+        school=current_year.school,
+    )
     invoices = list(invoices_qs.select_for_update())
     payable = []
     due_before = ZERO
@@ -509,7 +540,10 @@ def create_previous_debt_payment(
 
     from admissions.financial_services import generate_fee_payment_receipt_number
 
-    family_link = student.family_links.filter(is_active=True).select_related("family").first()
+    family_link = student.family_links.filter(
+        is_active=True,
+        family__school=current_year.school,
+    ).select_related("family").first()
     family = family_link.family if family_link else None
     fee_payment = FeePayment.objects.create(
         school=current_year.school,
@@ -560,13 +594,15 @@ def create_previous_debt_payment(
 
     sync_carry_forward_status_for_invoices(touched_invoice_ids)
 
+    from django.urls import reverse
     from parent_portal.notification_services import notify_guardian_for_student
 
     notify_guardian_for_student(
         student,
         "تسجيل دفعة من متبقيات الرسوم السابقة",
         f"تم تسجيل دفعة بقيمة {amount} د.أ من متبقيات الرسوم السابقة. رقم الإيصال {fee_payment.receipt_number}.",
+        school=fee_payment.school,
         event_key=f"previous-debt-payment:{fee_payment.pk}",
-        link="/parent/fees/",
+        link=reverse("parent_portal:student_detail", args=[student.pk]),
     )
     return fee_payment

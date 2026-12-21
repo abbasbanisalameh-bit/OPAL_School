@@ -22,7 +22,8 @@ class Update1317R2DashboardTruthContractTests(SimpleTestCase):
     def test_missing_data_is_not_rendered_as_a_real_zero(self):
         template = self.source("dashboard/templates/dashboard/home.html")
         self.assertIn("لا يوجد سجل حضور معتمد", template)
-        self.assertIn("لا توجد رسوم للعام الحالي", template)
+        self.assertIn("لا توجد بيانات مالية معتمدة", template)
+        self.assertIn("لا توجد دفعات معتمدة في العام الدراسي الحالي", template)
         self.assertIn("لا توجد علامات رسمية", template)
         self.assertIn("لم تُعتمد سجلات حضور الشعب اليوم", template)
         self.assertNotIn(':["لا توجد بيانات"]', template)
@@ -30,7 +31,8 @@ class Update1317R2DashboardTruthContractTests(SimpleTestCase):
 
     def test_satisfaction_participation_and_pair_math_are_exact(self):
         service = self.source("enterprise_ops/services.py")
-        self.assertIn("feedback_total = participation_qs.count()", service)
+        self.assertIn("aggregate = base.aggregate(**aggregate_fields)", service)
+        self.assertIn('"feedback_total": Count("id", filter=participation_q, distinct=True)', service)
         self.assertIn("both_positive / paired_total", service)
         self.assertIn("feedback_data_available", service)
 

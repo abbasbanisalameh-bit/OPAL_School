@@ -2,6 +2,7 @@ from django import forms
 
 from core.finance_constants import ACTIVE_PAYMENT_METHOD_CHOICES
 from core.models import AcademicYear
+from students.models import Student
 
 from .models import CanteenTransaction, DiscountRequest, ExpenseEntry, FeeCategory, Installment, MonthlyFinancialTarget, StudentInvoice, StudentPayment
 
@@ -20,7 +21,25 @@ class FeeCategoryForm(StyledModelForm):
         fields = ["name", "description", "amount", "active"]
 
 
+def _scoped_invoice_queryset(scope, visible_students):
+    invoices = StudentInvoice.objects.all()
+    if scope is not None:
+        invoices = invoices.filter(academic_year__school=scope.school)
+    if visible_students is not None:
+        invoices = invoices.filter(student__in=visible_students)
+    return invoices.exclude(status="cancelled").select_related("student", "academic_year")
+
+
 class StudentInvoiceForm(StyledModelForm):
+    def __init__(self, *args, scope=None, visible_students=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if scope is not None:
+            self.fields["student"].queryset = (
+                visible_students if visible_students is not None else Student.objects.none()
+            )
+            self.fields["academic_year"].queryset = AcademicYear.objects.filter(school=scope.school)
+            self.fields["academic_year"].required = True
+
     class Meta:
         model = StudentInvoice
         fields = ["student", "academic_year", "fee_category", "amount", "due_date", "notes"]
@@ -28,6 +47,11 @@ class StudentInvoiceForm(StyledModelForm):
 
 
 class StudentPaymentForm(StyledModelForm):
+    def __init__(self, *args, scope=None, visible_students=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if scope is not None:
+            self.fields["invoice"].queryset = _scoped_invoice_queryset(scope, visible_students)
+
     class Meta:
         model = StudentPayment
         fields = ["invoice", "amount", "payment_method", "payment_date", "reference", "notes"]
@@ -35,6 +59,11 @@ class StudentPaymentForm(StyledModelForm):
 
 
 class InstallmentForm(StyledModelForm):
+    def __init__(self, *args, scope=None, visible_students=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if scope is not None:
+            self.fields["invoice"].queryset = _scoped_invoice_queryset(scope, visible_students)
+
     class Meta:
         model = Installment
         fields = ["invoice", "sequence", "title", "due_date", "amount", "notes"]
@@ -42,6 +71,11 @@ class InstallmentForm(StyledModelForm):
 
 
 class DiscountRequestForm(StyledModelForm):
+    def __init__(self, *args, scope=None, visible_students=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if scope is not None:
+            self.fields["invoice"].queryset = _scoped_invoice_queryset(scope, visible_students)
+
     class Meta:
         model = DiscountRequest
         fields = ["invoice", "requested_amount", "reason"]

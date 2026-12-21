@@ -1,19 +1,25 @@
 {% extends "base/base.html" %}
+{% load opal_subjects %}
 {% block title %}علامات أبنائي{% endblock %}
 {% block page_title %}علامات أبنائي{% endblock %}
 {% block page_subtitle %}علامات كل ابن حسب الفصل الدراسي، في جدول موحد قابل للتمرير الأفقي.{% endblock %}
 {% block content %}
 {% if current_year %}
+<form method="get" class="opal-card mb-4 row g-3 align-items-end">
+  <input type="hidden" name="semester" value="{{ selected_semester }}">
+  <div class="col-md-8"><label class="form-label" for="marks-student">الابن</label><select class="form-select" id="marks-student" name="student"><option value="">كل الأبناء المرتبطين بالحساب</option>{% for student in students %}<option value="{{ student.pk }}" {% if selected_student.pk == student.pk %}selected{% endif %}>{{ student.full_name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4 d-flex gap-2"><button class="btn btn-primary flex-grow-1" type="submit">عرض النتائج</button>{% if selected_student %}<a class="btn btn-outline-secondary" href="?semester={{ selected_semester }}">مسح</a>{% endif %}</div>
+</form>
 <section class="opal-card mb-4">
   <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <div><h3 class="mb-1">{{ current_year.name }}</h3><p class="text-secondary mb-0">اختر الفصل لعرض علاماته فقط.</p></div>
-    <div class="btn-group" role="group" aria-label="الفصل الدراسي"><a class="btn {% if selected_semester == 'first' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?semester=first">الفصل الأول</a><a class="btn {% if selected_semester == 'second' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?semester=second">الفصل الثاني</a></div>
+    <div><h3 class="mb-1">{{ current_year.name }}</h3><p class="text-secondary mb-0">{% if selected_student %}نتائج {{ selected_student.full_name }}{% else %}اختر الفصل لعرض علامات الأبناء.{% endif %}</p></div>
+    <div class="btn-group" role="group" aria-label="الفصل الدراسي"><a class="btn {% if selected_semester == 'first' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?semester=first{% if selected_student_id %}&amp;student={{ selected_student_id }}{% endif %}">الفصل الأول</a><a class="btn {% if selected_semester == 'second' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?semester=second{% if selected_student_id %}&amp;student={{ selected_student_id }}{% endif %}">الفصل الثاني</a></div>
   </div>
 </section>
 {% for child in children %}
-<details class="opal-card mb-3 opal-parent-child-accordion" {% if forloop.first %}open{% endif %}>
+<details class="opal-card mb-3 opal-parent-child-accordion" {% if selected_student %}open{% elif forloop.first %}open{% endif %}>
   <summary><span><strong>{{ child.student.full_name }}</strong><small>{{ child.student.class_display }}</small></span><span class="badge bg-primary">المتوسط {{ child.report.average|floatformat:2 }}%</span></summary>
-  <div class="opal-table-scroll mt-3"><table class="opal-table" data-opal-instant-table="on"><thead><tr><th>المادة</th><th>الامتحان الأول /20</th><th>الامتحان الثاني /20</th><th>الامتحان الثالث /20</th><th>الامتحان النهائي /40</th><th>المجموع /100</th></tr></thead><tbody>{% for row in child.report.rows %}<tr><td class="fw-bold">{{ row.subject.name }}</td>{% for item in row.assessments %}<td>{% if item.mark %}{{ item.mark|floatformat:2 }} / {{ item.max_mark }}{% else %}—{% endif %}</td>{% endfor %}<td class="fw-bold">{{ row.total|floatformat:2 }} / 100</td></tr>{% empty %}<tr><td colspan="6" class="text-center">لا توجد علامات منشورة لهذا الفصل.</td></tr>{% endfor %}</tbody></table></div>
+  <div class="opal-table-scroll mt-3"><table class="opal-table" data-opal-instant-table="on"><thead><tr><th>المادة</th><th>الامتحان الأول /20</th><th>الامتحان الثاني /20</th><th>الامتحان الثالث /20</th><th>الامتحان النهائي /40</th><th>المجموع /100</th></tr></thead><tbody>{% for row in child.report.rows %}<tr><td class="fw-bold opal-subject-cell" data-opal-subject-color="{{ row.subject|subject_colour }}">{{ row.subject.name }}</td>{% for item in row.assessments %}<td>{% if item.mark %}{{ item.mark|floatformat:2 }} / {{ item.max_mark }}{% else %}—{% endif %}</td>{% endfor %}<td class="fw-bold">{{ row.total|floatformat:2 }} / 100</td></tr>{% empty %}<tr><td colspan="6" class="text-center">لا توجد علامات منشورة لهذا الفصل.</td></tr>{% endfor %}</tbody></table></div>
 </details>
 {% empty %}<section class="opal-card opal-empty-state"><p>لا توجد بيانات علامات متاحة.</p></section>{% endfor %}
 {% else %}<section class="opal-card opal-empty-state"><p>لا يوجد عام دراسي حالي.</p></section>{% endif %}

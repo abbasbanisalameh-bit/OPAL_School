@@ -1,0 +1,7 @@
+{% extends "base/base.html" %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block page_title %}{{ item.get_message_type_display }}{% endblock %}
+{% block page_subtitle %}رسالة محلية مرتبطة بالإشعار الذي فتحته{% endblock %}
+{% block content %}
+<section class="opal-card"><div class="d-flex justify-content-between flex-wrap gap-3"><div><span class="badge bg-info text-dark">{{ item.get_audience_display }}</span><h2 class="mt-2">{{ item.title }}</h2></div><small class="text-secondary">{{ item.created_at|date:"Y-m-d H:i" }}</small></div><hr><div class="fs-5 opal-broadcast-message">{{ item.message|linebreaksbr }}</div><hr><a class="btn btn-outline-secondary" href="{% url 'enterprise_ops:notification_list' %}">العودة إلى الإشعارات</a></section>
+{% endblock %}

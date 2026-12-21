@@ -5,7 +5,8 @@ from decimal import Decimal
 from django.db.models import Prefetch
 
 from accounting.models import Receipt
-from admissions.models import FeePayment, FeePaymentAllocation, StudentRegistration
+from admissions.financial_services import fee_payments_for_student_scope
+from admissions.models import FeePaymentAllocation, StudentRegistration
 
 
 def _receiver_details(user):
@@ -52,7 +53,12 @@ def _row(
     }
 
 
-def build_guardian_receipt_history(students):
+def build_guardian_receipt_history(
+    students,
+    *,
+    include_family_fee_payments=True,
+    school=None,
+):
     """Return every receipt for authorized children as one read-only timeline.
 
     The three supported sources are canonical fee payments, registration receipts,
@@ -75,14 +81,19 @@ def build_guardian_receipt_history(students):
         allocation_qs.exclude(accounting_payment_id=None)
         .values_list("accounting_payment_id", flat=True)
     )
-    fee_payments = (
-        FeePayment.objects.filter(allocations__student_id__in=student_ids, is_deleted=False)
-        .select_related("created_by", "created_by__profile", "created_by__profile__role")
-        .prefetch_related(
+    if include_family_fee_payments:
+        fee_payments = fee_payments_for_student_scope(student_ids, school=school)
+        fee_payments = fee_payments.select_related(
+            "created_by", "created_by__profile", "created_by__profile__role"
+        ).prefetch_related(
             Prefetch("allocations", queryset=allocation_qs, to_attr="guardian_allocations")
         )
-        .distinct()
-    )
+    else:
+        # When the caller sees only part of a family's children, family-level
+        # receipts and balances are intentionally withheld. Underlying
+        # accounting receipts for those family allocations must not become a
+        # back door around the family-level receipt restriction.
+        fee_payments = []
     for payment in fee_payments:
         allocations = [
             {"student_name": item.student.full_name, "amount": item.amount}
@@ -108,13 +119,16 @@ def build_guardian_receipt_history(students):
         )
         history[-1]["payment_method"] = payment.get_payment_method_display()
 
+    registration_queryset = StudentRegistration.objects.filter(
+        student_id__in=student_ids,
+        receipt__isnull=False,
+        first_payment__gt=0,
+        payment__status="posted",
+    )
+    if school is not None:
+        registration_queryset = registration_queryset.filter(school=school)
     registrations = list(
-        StudentRegistration.objects.filter(
-            student_id__in=student_ids,
-            receipt__isnull=False,
-            first_payment__gt=0,
-            payment__status="posted",
-        ).exclude(payment_id__in=canonical_accounting_payment_ids).select_related(
+        registration_queryset.exclude(payment_id__in=canonical_accounting_payment_ids).select_related(
             "student",
             "receipt",
             "created_by",
@@ -144,8 +158,16 @@ def build_guardian_receipt_history(students):
         )
         history[-1]["payment_method"] = registration.get_payment_method_display()
 
+    older_receipt_queryset = Receipt.objects.filter(
+        payment__invoice__student_id__in=student_ids,
+        payment__status="posted",
+    )
+    if school is not None:
+        older_receipt_queryset = older_receipt_queryset.filter(
+            payment__invoice__academic_year__school=school
+        )
     older_receipts = (
-        Receipt.objects.filter(payment__invoice__student_id__in=student_ids, payment__status="posted")
+        older_receipt_queryset
         .exclude(pk__in=registration_receipt_ids)
         .exclude(payment_id__in=canonical_accounting_payment_ids)
         .select_related(

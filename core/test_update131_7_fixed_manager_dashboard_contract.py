@@ -46,10 +46,11 @@ class Update1317FixedManagerDashboardContractTests(SimpleTestCase):
 
     def test_reference_visual_contract(self):
         css = self.source("static/css/opal_theme_system.css")
-        self.assertIn("OPAL R113 — reference dashboard visual system", css)
+        compact = "".join(css.split())
         self.assertIn(".opal-dashboard-kpi-grid", css)
         self.assertIn(".opal-dashboard-quick-grid", css)
-        self.assertIn("border-style:solid !important", css)
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", compact)
+        self.assertIn("border:1pxsolid", compact)
 
     def test_system_audit_passes(self):
         self.assertEqual(run_fixed_dashboard_audit()["issues"], [])

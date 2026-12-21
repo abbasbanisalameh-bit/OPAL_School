@@ -6,7 +6,8 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
-from academics.models import Grade, Section, Subject
+from accounts.models import Role, UserProfile
+from academics.models import Enrollment, Grade, Section, Subject
 from core.models import AcademicYear, Branch, School
 from students.models import Student
 from teachers.models import Teacher
@@ -18,6 +19,11 @@ class CanonicalOperationFlowTests(TestCase):
         self.manager = User.objects.create_user("flow_manager", password="pass", is_staff=True)
         self.school = School.objects.create(name="مدرسة المسارات", is_active=True)
         self.branch = Branch.objects.create(school=self.school, name="الرئيسي", is_main=True)
+        role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        UserProfile.objects.create(user=self.manager, school=self.school, role=role)
 
     def test_operations_center_lists_canonical_actions_and_audit(self):
         self.client.force_login(self.manager)
@@ -38,11 +44,35 @@ class CanonicalOperationFlowTests(TestCase):
         response = self.client.get(reverse("dashboard:home"))
         self.assertContains(response, 'id="opal-global-operation-search"')
         self.assertContains(response, 'id="opal-operation-catalog"')
-        self.assertContains(response, "المكان الرسمي لهذه العملية")
+        response_catalog = response.context["opal_operation_catalog"]
+        self.assertIn("student-list", {item["key"] for item in response_catalog})
+        self.assertNotIn("student-registration", {item["key"] for item in response_catalog})
 
     def test_student_search_preserves_status_filter(self):
-        Student.objects.create(student_number="FLOW-A", full_name="أحمد المسار", status="active", is_active=True)
-        Student.objects.create(student_number="FLOW-B", full_name="أحمد المسار المؤرشف", status="archived", is_active=False)
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+            midyear_break_start=date(2027, 1, 15),
+            midyear_break_end=date(2027, 1, 25),
+            is_current=True,
+        )
+        grade = Grade.objects.create(school=self.school, name="الصف الأول", order=1)
+        section = Section.objects.create(
+            academic_year=year,
+            branch=self.branch,
+            grade=grade,
+            name="أ",
+        )
+        active_student = Student.objects.create(
+            student_number="FLOW-A", full_name="أحمد المسار", status="active", is_active=True
+        )
+        archived_student = Student.objects.create(
+            student_number="FLOW-B", full_name="أحمد المسار المؤرشف", status="archived", is_active=False
+        )
+        Enrollment.objects.create(student=active_student, academic_year=year, grade=grade, section=section)
+        Enrollment.objects.create(student=archived_student, academic_year=year, grade=grade, section=section)
         self.client.force_login(self.manager)
         response = self.client.get(reverse("students:student_list"), {"q": "أحمد", "status": "active"})
         self.assertContains(response, "FLOW-A")

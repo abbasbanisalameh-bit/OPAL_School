@@ -13,10 +13,10 @@ def source(relative):
 
 
 class MigrationIdentityOrderingFixContractTests(SimpleTestCase):
-    def test_r21_manifest_migration_never_downgrades_a_newer_release(self):
+    def test_r21_manifest_migration_uses_shared_newer_identity_guard(self):
         migration = source("learning_platform/migrations/0007_r21_runtime_validation_fixes.py")
-        self.assertIn('existing_revision > MANIFEST["package_revision"]', migration)
-        self.assertIn("current_manifest", migration)
+        self.assertIn("from core.release_identity_migrations import manifest_is_newer", migration)
+        self.assertIn("if manifest_is_newer(current_manifest, MANIFEST):", migration)
         self.assertIn("return", migration)
 
     def test_r24_finalizer_runs_after_the_historical_r21_manifest_migration(self):

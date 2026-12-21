@@ -1,0 +1,40 @@
+{% extends "base/base.html" %}
+{% block title %}مركز متابعة الطلبة{% endblock %}
+{% block page_title %}مركز متابعة ودعم الطلبة{% endblock %}
+{% block page_subtitle %}حالات بشرية المراجعة، المهام، والتدخلات حسب نطاق المدرسة والفرع{% endblock %}
+{% block content %}
+<section class="opal-card mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div><h3 class="mb-1">لوحة المتابعة</h3><p class="text-secondary mb-0">مدرسة واحدة · {% if scope.is_schoolwide %}جميع فروع المدرسة{% else %}فرع {{ scope.branch.name }}{% endif %}</p></div>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-primary" href="{% url 'student_support:case_create' %}"><i class="bi bi-plus-circle"></i> فتح حالة متابعة</a>
+      <a class="btn btn-outline-primary" href="{% url 'student_support:task_list' %}">المهام</a>
+      <a class="btn btn-outline-primary" href="{% url 'student_support:data_quality_list' %}">مراجعة جودة البيانات</a>
+      <a class="btn btn-outline-secondary" href="{% url 'student_support:reports' %}">تقارير المتابعة</a>
+    </div>
+  </div>
+</section>
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><a class="opal-card d-block text-decoration-none h-100" href="?view=open"><span class="text-secondary">الحالات المفتوحة</span><strong class="d-block fs-3">{{ counts.open }}</strong></a></div>
+  <div class="col-md-4"><a class="opal-card d-block text-decoration-none h-100" href="?view=overdue"><span class="text-secondary">الحالات المتأخرة</span><strong class="d-block fs-3 text-danger">{{ counts.overdue }}</strong></a></div>
+  <div class="col-md-4"><a class="opal-card d-block text-decoration-none h-100" href="?view=closed"><span class="text-secondary">الحالات المغلقة</span><strong class="d-block fs-3">{{ counts.closed }}</strong></a></div>
+</div>
+<section class="opal-card">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h3 class="mb-0">{% if mode == 'overdue' %}المتابعات المتأخرة{% elif mode == 'closed' %}الحالات المغلقة{% elif mode == 'all' %}جميع الحالات{% else %}الحالات المفتوحة{% endif %}</h3>
+    <div class="btn-group"><a class="btn btn-sm {% if mode == 'open' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?view=open">مفتوحة</a><a class="btn btn-sm {% if mode == 'overdue' %}btn-danger{% else %}btn-outline-danger{% endif %}" href="?view=overdue">متأخرة</a><a class="btn btn-sm {% if mode == 'closed' %}btn-secondary{% else %}btn-outline-secondary{% endif %}" href="?view=closed">مغلقة</a><a class="btn btn-sm {% if mode == 'all' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="?view=all">الكل</a></div>
+  </div>
+  <form method="get" class="row g-2 align-items-end mb-3">
+    <input type="hidden" name="view" value="{{ mode }}">
+    <div class="col-md-4"><label class="form-label" for="support-q">بحث</label><input id="support-q" class="form-control" name="q" value="{{ query }}" placeholder="اسم الطالب أو عنوان الحالة"></div>
+    <div class="col-md-3"><label class="form-label" for="support-status">الحالة</label><select class="form-select" id="support-status" name="status"><option value="">كل الحالات</option>{% for value,label in status_choices %}<option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><label class="form-label" for="support-reason">السبب</label><select class="form-select" id="support-reason" name="reason"><option value="">كل الأسباب</option>{% for value,label in reason_choices %}<option value="{{ value }}" {% if reason_filter == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><button class="btn btn-outline-primary w-100">تصفية</button></div>
+  </form>
+  <div class="table-responsive"><table class="opal-table"><thead><tr><th>الحالة</th><th>الطالب</th><th>الفرع / العام</th><th>السبب</th><th>الأولوية</th><th>المسؤول</th><th>الاستحقاق</th><th>المهام</th><th></th></tr></thead><tbody>
+    {% for case in cases %}
+    <tr><td><span class="badge {% if case.status == 'closed' %}bg-secondary{% elif case.is_overdue %}bg-danger{% elif case.status == 'in_progress' %}bg-info text-dark{% else %}bg-primary{% endif %}">{{ case.get_status_display }}</span></td><td><strong>{{ case.student.full_name }}</strong><small class="d-block text-secondary">{{ case.title }}</small></td><td>{{ case.branch.name|default:"غير محدد" }}<small class="d-block text-secondary">{{ case.academic_year.name|default:"غير محدد" }}</small></td><td>{{ case.get_reason_display }}</td><td>{{ case.get_priority_display }}</td><td>{{ case.assigned_to.get_full_name|default:case.assigned_to.username|default:"غير مسند" }}</td><td>{{ case.due_date|date:"Y-m-d" }}{% if case.is_overdue %}<span class="badge bg-danger ms-1">متأخرة</span>{% endif %}</td><td>{{ case.task_count|default:0 }}</td><td><a class="btn btn-sm btn-outline-primary" href="{% url 'student_support:case_detail' case.pk %}">فتح</a></td></tr>
+    {% empty %}<tr><td colspan="9" class="text-center text-secondary py-4">لا توجد حالات مطابقة في نطاق صلاحيتك.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

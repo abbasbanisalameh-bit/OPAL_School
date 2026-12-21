@@ -70,5 +70,9 @@ class R128TimetablePrintContractTests(SimpleTestCase):
             self.assertNotIn("opal-131.7-r127-theme-surface-print", source, relative)
 
     def test_single_css_authority_remains(self):
-        css_files = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*.css"))
+        css_files = sorted(
+            p.relative_to(ROOT).as_posix()
+            for p in ROOT.rglob("*.css")
+            if not ({".git", ".venv"} & set(p.relative_to(ROOT).parts))
+        )
         self.assertEqual(css_files, ["static/css/opal_theme_system.css"])

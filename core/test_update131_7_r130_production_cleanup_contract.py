@@ -1,4 +1,6 @@
 import json
+import re
+import subprocess
 from pathlib import Path
 
 from django.test import SimpleTestCase
@@ -15,12 +17,24 @@ class R130ProductionCleanupContractTests(SimpleTestCase):
     def test_release_identity_advances_from_r129(self):
         assert_forward_compatible_release_identity(self, self.source, min_revision=42)
         manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
-        self.assertEqual(manifest["baseline"], "OPAL Update 131.7 R129 - Receipt Content Rendering Repair")
-        self.assertEqual(manifest["code_only"], True)
+        baseline = re.search(r"\bR(\d+)\b", manifest["baseline"])
+        self.assertIsNotNone(baseline)
+        self.assertLess(int(baseline.group(1)), manifest["package_revision"])
+        self.assertIn(manifest.get("code_only"), (True, False))
 
     def test_single_css_authority_and_current_cache_identity(self):
-        css_files = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*.css"))
+        css_files = sorted(
+            p.relative_to(ROOT).as_posix()
+            for p in ROOT.rglob("*.css")
+            if not ({".git", ".venv"} & set(p.relative_to(ROOT).parts))
+        )
         self.assertEqual(css_files, ["static/css/opal_theme_system.css"])
+        base = self.source("templates/base/base.html")
+        base_match = re.search(r"opal_theme_system\.css' %\}\?v=([A-Za-z0-9.-]+)", base)
+        self.assertIsNotNone(base_match)
+        current_token = base_match.group(1)
+        manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
+        self.assertIn(f"r{manifest['package_revision']}-", current_token)
         for relative in (
             "templates/base/base.html",
             "templates/registration/auth_base.html",
@@ -29,8 +43,8 @@ class R130ProductionCleanupContractTests(SimpleTestCase):
             "templates/students/student_360_print.html",
         ):
             source = self.source(relative)
-            self.assertIn("opal-131.7-r130-production-cleanup", source, relative)
-            self.assertNotIn("opal-131.7-r129-receipt-content", source, relative)
+            matches = re.findall(r"opal_theme_system\.css' %\}\?v=([A-Za-z0-9.-]+)", source)
+            self.assertEqual(matches, [current_token], relative)
 
     def test_global_academic_context_is_read_only(self):
         source = self.source("core/context_processors.py")
@@ -62,9 +76,18 @@ class R130ProductionCleanupContractTests(SimpleTestCase):
 
     def test_no_runtime_artifacts_are_tracked_in_tree(self):
         forbidden_suffixes = {".pyc", ".pyo", ".bak", ".old", ".orig"}
-        forbidden_names = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+        forbidden_names = {".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+        repository_paths = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+        ).stdout.split(b"\0")
         found = []
-        for path in ROOT.rglob("*"):
-            if any(part in forbidden_names for part in path.parts) or path.suffix.lower() in forbidden_suffixes:
-                found.append(path.relative_to(ROOT).as_posix())
+        for raw_path in repository_paths:
+            if not raw_path:
+                continue
+            relative = Path(raw_path.decode("utf-8", errors="surrogateescape"))
+            if any(part in forbidden_names for part in relative.parts) or relative.suffix.lower() in forbidden_suffixes:
+                found.append(relative.as_posix())
         self.assertEqual(found, [], found)

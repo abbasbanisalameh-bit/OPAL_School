@@ -13,6 +13,8 @@ def build_invoice_list_context(
     overdue=False,
     academic_year=None,
     period=None,
+    school=None,
+    visible_students=None,
     limit=1000,
 ):
     """Build the invoice list with an explicit current/previous period filter."""
@@ -23,6 +25,10 @@ def build_invoice_list_context(
     status = (status or "").strip()
     query = (query or "").strip()
     normalized_period = (period or "").strip()
+    if school is not None:
+        invoices = invoices.filter(academic_year__school=school)
+    if visible_students is not None:
+        invoices = invoices.filter(student__in=visible_students)
 
     if normalized_period == "current" and academic_year is not None:
         invoices = (

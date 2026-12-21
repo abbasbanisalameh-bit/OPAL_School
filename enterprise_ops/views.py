@@ -328,6 +328,50 @@ def broadcast_list(request):
 
 
 @login_required
+def broadcast_open(request, pk):
+    """Open the exact circular or teacher alert addressed to this user."""
+    item = get_object_or_404(BroadcastMessage, pk=pk)
+    if is_management(request.user):
+        return render(request, "enterprise_ops/broadcast_detail.html", {"item": item})
+
+    if item.message_type == "teacher_alert":
+        try:
+            teacher = request.user.teacher_profile
+        except Exception:
+            teacher = None
+        allowed = bool(teacher and teacher.is_active and teacher.pk == item.specific_teacher_id)
+    elif item.audience == "teachers":
+        try:
+            teacher = request.user.teacher_profile
+        except Exception:
+            teacher = None
+        allowed = bool(teacher and teacher.is_active)
+    elif item.audience == "parents":
+        try:
+            family = request.user.family_account
+        except Exception:
+            family = None
+        allowed = bool(family and family.is_active and family.merged_into_id is None)
+    else:
+        try:
+            teacher = request.user.teacher_profile
+        except Exception:
+            teacher = None
+        try:
+            family = request.user.family_account
+        except Exception:
+            family = None
+        allowed = bool(
+            (teacher and teacher.is_active)
+            or (family and family.is_active and family.merged_into_id is None)
+        )
+    if not allowed:
+        from django.http import Http404
+        raise Http404
+    return render(request, "enterprise_ops/broadcast_detail.html", {"item": item})
+
+
+@login_required
 @management_required
 def broadcast_create(request):
     school = active_school()

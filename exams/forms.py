@@ -81,14 +81,19 @@ class ExamForm(forms.ModelForm):
             "name": forms.TextInput(attrs={"placeholder": "يُنشأ تلقائيًا عند تركه فارغًا"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, school=None, branch=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.school = school
+        self.branch = branch
         data = self.data if self.is_bound else None
         year_id = (data.get("academic_year") if data else None) or getattr(self.instance, "academic_year_id", None)
         grade_id = (data.get("grade") if data else None) or getattr(self.instance, "grade_id", None)
         section_id = (data.get("section") if data else None) or getattr(self.instance, "section_id", None)
 
-        years = AcademicYear.objects.filter(is_closed=False).order_by("-is_current", "-start_date")
+        years = AcademicYear.objects.filter(is_closed=False)
+        if school is not None:
+            years = years.filter(school=school)
+        years = years.order_by("-is_current", "-start_date")
         self.fields["academic_year"].queryset = years
         current_year = years.filter(is_current=True).first() or years.first()
         if not self.is_bound and not self.instance.pk and current_year:
@@ -96,6 +101,8 @@ class ExamForm(forms.ModelForm):
             year_id = current_year.pk
 
         semesters = Semester.objects.filter(academic_year__is_closed=False).select_related("academic_year")
+        if school is not None:
+            semesters = semesters.filter(academic_year__school=school)
         if year_id:
             semesters = semesters.filter(academic_year_id=year_id)
         self.fields["semester"].queryset = semesters.order_by("academic_year__start_date", "code")
@@ -105,18 +112,30 @@ class ExamForm(forms.ModelForm):
                 self.initial.setdefault("semester", current_semester.pk)
 
         grades = Grade.objects.filter(is_active=True)
-        if year_id:
-            grades = grades.filter(school_id=AcademicYear.objects.filter(pk=year_id).values_list("school_id", flat=True).first())
+        if school is not None:
+            grades = grades.filter(school=school)
+        elif year_id:
+            grades = grades.filter(
+                school_id=AcademicYear.objects.filter(pk=year_id)
+                .values_list("school_id", flat=True)
+                .first()
+            )
         self.fields["grade"].queryset = grades.order_by("order", "name")
 
         sections = Section.objects.filter(is_active=True).select_related("grade", "academic_year")
+        if school is not None:
+            sections = sections.filter(academic_year__school=school, branch__school=school)
         if year_id:
             sections = sections.filter(academic_year_id=year_id)
         if grade_id:
             sections = sections.filter(grade_id=grade_id)
+        if branch is not None:
+            sections = sections.filter(branch=branch)
         self.fields["section"].queryset = sections.order_by("grade__order", "name")
 
         subjects = Subject.objects.filter(is_active=True).select_related("grade", "academic_year")
+        if school is not None:
+            subjects = subjects.filter(academic_year__school=school)
         if year_id:
             subjects = subjects.filter(academic_year_id=year_id)
         else:

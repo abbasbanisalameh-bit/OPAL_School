@@ -15,26 +15,33 @@
 
   <div class="gantt-card gantt-controls">
     <div>
-      <button onclick="setZoom(42)">تصغير</button>
-      <button onclick="setZoom(54)">عادي</button>
-      <button onclick="setZoom(72)">تكبير</button>
+      <button type="button" data-gantt-zoom="42" aria-label="تصغير المخطط">تصغير</button>
+      <button type="button" data-gantt-zoom="54" aria-label="الحجم العادي للمخطط" aria-pressed="true">عادي</button>
+      <button type="button" data-gantt-zoom="72" aria-label="تكبير المخطط">تكبير</button>
     </div>
-    <input id="ganttSearch" placeholder="ابحث عن مهمة..." oninput="renderGantt()">
+    <input id="ganttSearch" class="form-control" type="search" placeholder="ابحث عن مهمة..." aria-label="البحث في المهام">
   </div>
 
   <div class="gantt-card">
-    <div id="ganttStatus">جاري تحميل البيانات...</div>
-    <div id="ganttBox" class="gantt-wrap opal-inline-r124-7">
+    <div id="ganttStatus" class="gantt-status" role="status" aria-live="polite">جاري تحميل البيانات...</div>
+    <div id="ganttBox" class="gantt-wrap opal-inline-r124-7" hidden>
       <div id="ganttGrid" class="gantt-grid"></div>
     </div>
   </div>
 </div>
 
-<div id="ganttPopup" class="gantt-popup"></div>
+<div id="ganttPopup" class="gantt-popup" role="dialog" aria-label="تفاصيل المهمة" aria-hidden="true" tabindex="-1" hidden></div>
 
 <script>
 let rawTasks = [];
 let dayWidth = 54;
+const ganttBox = document.getElementById("ganttBox");
+const ganttGrid = document.getElementById("ganttGrid");
+const ganttPopup = document.getElementById("ganttPopup");
+const ganttStatus = document.getElementById("ganttStatus");
+const ganttSearch = document.getElementById("ganttSearch");
+const ganttZoomButtons = document.querySelectorAll("[data-gantt-zoom]");
+let ganttPopupTrigger = null;
 
 const statusLabel = {
   todo: "لم يبدأ",
@@ -58,46 +65,78 @@ function daysBetween(a,b){
 }
 
 function setZoom(w){
-  dayWidth = w;
+  const value = Number(w);
+  if (!Number.isFinite(value) || value < 24 || value > 120) return;
+  dayWidth = value;
+  ganttZoomButtons.forEach(button => {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.ganttZoom) === value));
+  });
   renderGantt();
 }
 
-function showPopup(e,t){
-  const p=document.getElementById("ganttPopup");
-  p.innerHTML = `
-    <h4>${t.title}</h4>
-    <div>الحالة: ${t.statusText}</div>
-    <div>نسبة الإنجاز: ${t.progress}%</div>
-    <div>البداية: ${t.startText}</div>
-    <div>النهاية: ${t.endText}</div>
-    <div>الوحدة: ${t.module || "-"}</div>
-  `;
-  p.style.display="block";
-  p.style.left=(e.clientX-260)+"px";
-  p.style.top=(e.clientY+15)+"px";
+ganttZoomButtons.forEach(button => {
+  button.addEventListener("click", () => setZoom(button.dataset.ganttZoom));
+});
+ganttSearch.addEventListener("input", renderGantt);
+
+function showPopup(task, trigger){
+  if (ganttPopupTrigger) ganttPopupTrigger.setAttribute("aria-expanded", "false");
+  ganttPopupTrigger = trigger;
+  ganttPopupTrigger.setAttribute("aria-expanded", "true");
+  const content = document.createElement("div");
+  content.className = "gantt-popup-content";
+  [
+    ["h4", task.title],
+    ["div", `الحالة: ${task.statusText}`],
+    ["div", `نسبة الإنجاز: ${task.progress}%`],
+    ["div", `البداية: ${task.startText}`],
+    ["div", `النهاية: ${task.endText}`],
+    ["div", `الوحدة: ${task.module || "-"}`]
+  ].forEach(([tag, value]) => {
+    const item = document.createElement(tag);
+    item.textContent = value;
+    content.appendChild(item);
+  });
+  ganttPopup.replaceChildren(content);
+  ganttPopup.hidden = false;
+  ganttPopup.setAttribute("aria-hidden", "false");
+  ganttPopup.focus();
+}
+
+function hideGanttPopup(restoreFocus = false){
+  const wasOpen = !ganttPopup.hidden;
+  ganttPopup.hidden = true;
+  ganttPopup.setAttribute("aria-hidden", "true");
+  if (ganttPopupTrigger) {
+    ganttPopupTrigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus && wasOpen) ganttPopupTrigger.focus();
+  }
+  ganttPopupTrigger = null;
 }
 
 document.addEventListener("click",function(e){
-  if(!e.target.classList.contains("gantt-bar")){
-    document.getElementById("ganttPopup").style.display="none";
-  }
+  if(!e.target.closest(".gantt-bar")) hideGanttPopup();
+});
+document.addEventListener("keydown", function(e){
+  if(e.key === "Escape") hideGanttPopup(true);
 });
 
 function renderGantt(){
-  const q = document.getElementById("ganttSearch").value.trim().toLowerCase();
+  const q = ganttSearch.value.trim().toLocaleLowerCase("ar");
 
   const tasks = rawTasks.filter(t =>
     !q || t.title.toLowerCase().includes(q) || String(t.module || "").toLowerCase().includes(q)
   );
 
-  const status = document.getElementById("ganttStatus");
-  const box = document.getElementById("ganttBox");
-  const grid = document.getElementById("ganttGrid");
+  const status = ganttStatus;
+  const box = ganttBox;
+  const grid = ganttGrid;
 
   if(!tasks.length){
-    status.style.display="block";
-    box.style.display="none";
-    status.innerHTML="لا توجد مهام مطابقة للعرض.";
+    hideGanttPopup();
+    status.hidden = false;
+    box.hidden = true;
+    status.textContent = "لا توجد مهام مطابقة للعرض.";
     return;
   }
 
@@ -105,64 +144,93 @@ function renderGantt(){
   const maxDate = new Date(Math.max(...tasks.map(t=>t.end)));
   const totalDays = Math.max(daysBetween(minDate,maxDate)+1,1);
 
-  let html = `<div class="gantt-head"><div></div><div class="gantt-days">`;
+  const header = document.createElement("div");
+  header.className = "gantt-head";
+  const days = document.createElement("div");
+  days.className = "gantt-days";
   for(let i=0;i<totalDays;i++){
     const d=new Date(minDate);
     d.setDate(d.getDate()+i);
-    html += `<div class="gantt-day" style="width:${dayWidth}px">${fmt(d)}</div>`;
+    const day = document.createElement("div");
+    day.className = "gantt-day";
+    day.textContent = fmt(d);
+    day.dataset.ganttDayWidth = `${dayWidth}px`;
+    days.appendChild(day);
   }
-  html += `</div></div>`;
+  header.append(document.createElement("div"), days);
+  const fragment = document.createDocumentFragment();
+  fragment.appendChild(header);
 
-  tasks.forEach((t,idx)=>{
+  tasks.forEach(t=>{
     const offset=Math.max(daysBetween(minDate,t.start),0);
     const duration=Math.max(daysBetween(t.start,t.end)+1,1);
     const overdue = t.end < new Date() && t.status !== "done";
-    const cls = overdue ? "overdue" : (t.status || "todo");
-
-    html += `
-      <div class="gantt-row">
-        <div class="gantt-title" title="${t.title}">${t.title}</div>
-        <div class="gantt-line">
-          <div class="gantt-bar ${cls}"
-            data-index="${idx}"
-            style="right:${offset*dayWidth}px;width:${duration*dayWidth}px"
-            onclick="showPopup(event, rawTasks.find(x=>x.id==${t.id}))">
-            ${t.progress}% — ${t.title}
-          </div>
-        </div>
-      </div>`;
+    const cls = overdue ? "overdue" : t.status;
+    const row = document.createElement("div");
+    row.className = "gantt-row";
+    const title = document.createElement("div");
+    title.className = "gantt-title";
+    title.title = t.title;
+    title.textContent = t.title;
+    const line = document.createElement("div");
+    line.className = "gantt-line";
+    line.dataset.ganttDayWidth = `${dayWidth}px`;
+    const bar = document.createElement("button");
+    bar.type = "button";
+    bar.className = `gantt-bar ${cls}`;
+    bar.dataset.ganttBarOffset = `${offset * dayWidth}px`;
+    bar.dataset.ganttBarWidth = `${duration * dayWidth}px`;
+    bar.setAttribute("aria-haspopup", "dialog");
+    bar.setAttribute("aria-controls", "ganttPopup");
+    bar.setAttribute("aria-expanded", "false");
+    bar.setAttribute("aria-label", `${t.title}: ${t.progress}%`);
+    bar.textContent = `${t.progress}% — ${t.title}`;
+    bar.addEventListener("click", event => showPopup(t, event.currentTarget));
+    line.appendChild(bar);
+    row.append(title, line);
+    fragment.appendChild(row);
   });
 
-  status.style.display="none";
-  box.style.display="block";
-  grid.innerHTML=html;
+  grid.replaceChildren(fragment);
+  status.hidden = true;
+  box.hidden = false;
 }
 
 fetch("/development/gantt/data/", {credentials:"same-origin"})
-.then(r=>r.json())
+.then(response => {
+  if (!response.ok) throw new Error(`Gantt request failed (${response.status})`);
+  return response.json();
+})
 .then(data=>{
-  const rows = Array.isArray(data) ? data : (data.tasks || []);
-  rawTasks = rows.map(t=>{
-    const start = parseDate(t.start_date || t.start);
-    const end = parseDate(t.due_date || t.end_date || t.end);
+  if (!data || (!Array.isArray(data) && typeof data !== "object")) {
+    throw new TypeError("Invalid Gantt response");
+  }
+  const rows = Array.isArray(data) ? data : (Array.isArray(data.tasks) ? data.tasks : []);
+  rawTasks = rows.filter(t => t && typeof t === "object").map(t=>{
+    const startValue = t.start_date || t.start;
+    const endValue = t.due_date || t.end_date || t.end;
+    const start = parseDate(startValue);
+    const end = parseDate(endValue);
+    const status = Object.prototype.hasOwnProperty.call(statusLabel, t.status) ? t.status : "todo";
+    const progressValue = Number(t.progress);
     return {
-      id:t.id,
-      title:t.title || t.name || "مهمة",
-      module:t.module || "",
-      status:t.status || "todo",
-      statusText:t.status_label || statusLabel[t.status] || t.status || "لم يبدأ",
-      progress:Number(t.progress || 0),
+      title: String(t.title || t.name || "مهمة"),
+      module: String(t.module || ""),
+      status,
+      statusText: String(t.status_label || statusLabel[status]),
+      progress: Number.isFinite(progressValue) ? Math.max(0, Math.min(100, progressValue)) : 0,
       start,
       end,
-      startText:t.start_date || t.start || "-",
-      endText:t.due_date || t.end_date || t.end || "-"
+      startText: String(startValue || "-"),
+      endText: String(endValue || "-")
     };
   }).filter(t=>t.start && t.end);
 
   renderGantt();
 })
 .catch(err=>{
-  document.getElementById("ganttStatus").innerHTML="تعذر تحميل بيانات مخطط جانت.";
+  ganttStatus.hidden = false;
+  ganttStatus.textContent="تعذر تحميل بيانات مخطط جانت.";
   console.error(err);
 });
 </script>

@@ -258,9 +258,9 @@ def api_school_login(request):
         if user is None or not user.is_active:
             return _error("اسم المستخدم أو كلمة المرور غير صحيحة.", status=401, code="invalid_credentials")
 
-        from accounts.workflow import is_management_user
+        from accounts.workflow import is_platform_manager
 
-        if is_management_user(user):
+        if is_platform_manager(user):
             token, raw_token = issue_manager_api_token(
                 user,
                 device_name=str(payload.get("device_name") or "OPAL Mobile")[:120],
@@ -275,7 +275,7 @@ def api_school_login(request):
             }
             return _success({"mode": "manager", "profiles": [profile]}, status=201)
 
-        from parent_portal.models import FamilyStudent
+        from parent_portal.workflow import authorized_family_student_links, family_for_user
         from .school_bridge import (
             ensure_student_learning_account,
             ensure_teacher_learning_account,
@@ -285,24 +285,27 @@ def api_school_login(request):
 
         device_name = str(payload.get("device_name") or "OPAL Mobile")[:120]
         ip_address = _client_ip(request)
-        family = getattr(user, "family_account", None)
-        if family is not None and family.is_active:
+        family = family_for_user(user)
+        if family is not None and family.school_id:
             profiles = []
-            links = FamilyStudent.objects.filter(
-                family=family,
-                family__is_active=True,
-                is_active=True,
+            links = authorized_family_student_links(family).filter(
                 student__is_active=True,
             ).select_related("student").order_by("student__full_name", "student_id")
             for link in links:
-                access = student_learning_access(link.student)
-                if not access["enabled"]:
+                access = student_learning_access(link.student, school=family.school)
+                enrollment = access.get("enrollment")
+                if (
+                    not access["enabled"]
+                    or enrollment is None
+                    or enrollment.academic_year.school_id != family.school_id
+                ):
                     continue
                 account = ensure_student_learning_account(link.student)
-                enrollment = access.get("enrollment")
                 class_label = ""
                 if enrollment is not None:
-                    class_label = f"{enrollment.grade.name} - {enrollment.section.name}"
+                    class_label = enrollment.grade.name
+                    if enrollment.section_id:
+                        class_label = f"{class_label} - {enrollment.section.name}"
                 profiles.append(
                     _issue_mobile_profile(
                         account,

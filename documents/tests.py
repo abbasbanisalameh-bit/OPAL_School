@@ -2,6 +2,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import Role, UserProfile
+from core.models import School
 from students.models import Student
 
 from .models import IssuedDocument, StudentIssuedDocument
@@ -9,10 +11,19 @@ from .models import IssuedDocument, StudentIssuedDocument
 
 class DocumentVerificationTest(TestCase):
     def setUp(self):
+        self.school = School.objects.create(name="مدرسة وثائق")
+        role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
         self.user = User.objects.create_user("admin", password="x", is_staff=True)
+        UserProfile.objects.create(user=self.user, school=self.school, role=role)
         self.student = Student.objects.create(student_number="D-1", full_name="طالب وثيقة", grade="الأول")
         self.document = IssuedDocument.objects.create(
-            student=self.student, applicant_name=self.student.full_name, document_number="DOC-001",
+            school=self.school,
+            student=self.student,
+            applicant_name=self.student.full_name,
+            document_number="DOC-001",
             title="إثبات طالب", content="محتوى", issued_by=self.user
         )
         StudentIssuedDocument.objects.create(student=self.student, issued_document=self.document)

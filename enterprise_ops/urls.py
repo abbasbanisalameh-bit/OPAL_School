@@ -16,6 +16,7 @@ urlpatterns = [
     # Administration circulars and direct teacher alerts.
     path("broadcasts/", views.broadcast_list, name="broadcast_list"),
     path("broadcasts/new/", views.broadcast_create, name="broadcast_create"),
+    path("broadcasts/<int:pk>/open/", views.broadcast_open, name="broadcast_open"),
     path("broadcasts/<int:pk>/toggle/", views.broadcast_toggle, name="broadcast_toggle"),
     path("broadcasts/<int:pk>/delete/", views.broadcast_delete, name="broadcast_delete"),
 
