@@ -7,14 +7,15 @@ from accounting.models import FinancialCarryForward
 ZERO = Decimal("0.00")
 
 
-def guardian_financial_years(students):
+def guardian_financial_years(students, *, school=None):
     student_ids = [student.pk for student in students]
-    invoice_year_ids = AcademicYear.objects.filter(
-        student_invoices__student_id__in=student_ids
-    ).values_list("pk", flat=True)
-    carry_year_ids = FinancialCarryForward.objects.filter(
-        student_id__in=student_ids
-    ).values_list("closure__target_year_id", flat=True)
+    invoice_years = AcademicYear.objects.filter(student_invoices__student_id__in=student_ids)
+    carry_forwards = FinancialCarryForward.objects.filter(student_id__in=student_ids)
+    if school is not None:
+        invoice_years = invoice_years.filter(school=school)
+        carry_forwards = carry_forwards.filter(closure__target_year__school=school)
+    invoice_year_ids = invoice_years.values_list("pk", flat=True)
+    carry_year_ids = carry_forwards.values_list("closure__target_year_id", flat=True)
     return AcademicYear.objects.filter(pk__in=set(invoice_year_ids) | set(carry_year_ids)).order_by("-start_date")
 
 

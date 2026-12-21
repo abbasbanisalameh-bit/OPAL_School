@@ -43,7 +43,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   const icons = {
     dark: "bi-moon-stars-fill",
-    green: "bi-leaf-fill",
+    green: "bi-tree-fill",
     light: "bi-sun-fill"
   };
 
@@ -1059,6 +1059,24 @@ window.OPALTheme.color = function (name, fallback) {
         }
     }
 
+    function setVisualViewportMetrics() {
+        const viewportHeight = window.visualViewport && Number.isFinite(window.visualViewport.height)
+            ? window.visualViewport.height
+            : window.innerHeight;
+        const safeHeight = Math.max(1, Math.min(10000, Math.round(viewportHeight || window.innerHeight || 1)));
+        document.documentElement.style.setProperty("--opal-visual-viewport-height", safeHeight + "px");
+
+        const active = document.activeElement;
+        const editable = active instanceof HTMLElement && active.matches(
+            'input:not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]'
+        );
+        const keyboardOpen = Boolean(
+            phoneQuery.matches && editable && window.visualViewport
+            && window.innerHeight - window.visualViewport.height > 140
+        );
+        if (document.body) document.body.classList.toggle("opal-keyboard-open", keyboardOpen);
+    }
+
     const universalTableWrapperSelector = [
         ".table-responsive",
         ".opal-table-wrap",
@@ -1116,15 +1134,20 @@ window.OPALTheme.color = function (name, fallback) {
 
     function installMobileFocusContinuity() {
         document.addEventListener("focusin", function (event) {
+            setVisualViewportMetrics();
             const field = event.target;
             if (!phoneQuery.matches || !(field instanceof HTMLElement) || !field.matches("input, select, textarea")) return;
             window.setTimeout(function () {
+                setVisualViewportMetrics();
                 const rect = field.getBoundingClientRect();
                 const visibleHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
                 if (rect.bottom > visibleHeight - 24 || rect.top < 10) {
                     field.scrollIntoView({behavior: "smooth", block: "center"});
                 }
             }, 180);
+        });
+        document.addEventListener("focusout", function () {
+            window.setTimeout(setVisualViewportMetrics, 180);
         });
     }
 
@@ -1367,4 +1390,118 @@ document.addEventListener("DOMContentLoaded", function () {
         });
         nav.classList.remove("opal-nav-hidden");
     });
+})();
+
+/* R162: validate dynamic data values, then feed the single stylesheet with safe custom properties. */
+(function () {
+    "use strict";
+
+    const IMAGE_POSITIONS = new Set([
+        "0% 0%", "50% 0%", "100% 0%",
+        "0% 50%", "50% 50%", "100% 50%",
+        "0% 100%", "50% 100%", "100% 100%"
+    ]);
+    const OBSERVED_ATTRIBUTES = [
+        "data-opal-subject-color",
+        "data-opal-course-color",
+        "data-opal-satisfaction-value",
+        "data-opal-health",
+        "data-opal-progress",
+        "data-opal-image-position",
+        "data-opal-announcement-speed",
+        "data-gantt-day-width",
+        "data-gantt-bar-offset",
+        "data-gantt-bar-width"
+    ];
+    const OBSERVED_SELECTOR = OBSERVED_ATTRIBUTES.map(function (name) {
+        return "[" + name + "]";
+    }).join(",");
+
+    function setProperty(element, property, value) {
+        if (value) element.style.setProperty(property, value);
+        else element.style.removeProperty(property);
+    }
+
+    function safeHexColor(value) {
+        const match = String(value || "").trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+        if (!match) return "";
+        let digits = match[1];
+        if (digits.length === 3) digits = digits.split("").map(function (digit) { return digit + digit; }).join("");
+        return "#" + digits.toUpperCase();
+    }
+
+    function safePercentage(value) {
+        const match = String(value || "").trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%?$/);
+        if (!match) return "";
+        const number = Number(match[1]);
+        if (!Number.isFinite(number)) return "";
+        return Math.max(0, Math.min(100, number)) + "%";
+    }
+
+    function safeSeconds(value) {
+        const match = String(value || "").trim().match(/^(\d{1,3}(?:\.\d+)?)\s*s?$/i);
+        if (!match) return "";
+        const seconds = Number(match[1]);
+        if (!Number.isFinite(seconds) || seconds < 5 || seconds > 120) return "";
+        return seconds + "s";
+    }
+
+    function safeImagePosition(value) {
+        const position = String(value || "").trim();
+        return IMAGE_POSITIONS.has(position) ? position : "";
+    }
+
+    function safeGanttLength(value, min, max) {
+        const match = String(value || "").trim().match(/^(\d+(?:\.\d+)?)(?:px)?$/i);
+        if (!match) return "";
+        const length = Number(match[1]);
+        if (!Number.isFinite(length) || length < min || length > max) return "";
+        return length + "px";
+    }
+
+    function applyDynamicValues(element) {
+        setProperty(element, "--opal-subject-color", safeHexColor(element.getAttribute("data-opal-subject-color")));
+        setProperty(element, "--course-color", safeHexColor(element.getAttribute("data-opal-course-color")));
+        setProperty(element, "--satisfaction-value", safePercentage(element.getAttribute("data-opal-satisfaction-value")));
+        setProperty(element, "--opal-health", safePercentage(element.getAttribute("data-opal-health")));
+        setProperty(element, "--opal-progress-width", safePercentage(element.getAttribute("data-opal-progress")));
+        setProperty(element, "--opal-image-position", safeImagePosition(element.getAttribute("data-opal-image-position")));
+        setProperty(element, "--opal-announcement-speed", safeSeconds(element.getAttribute("data-opal-announcement-speed")));
+        setProperty(element, "--gantt-day-width", safeGanttLength(element.getAttribute("data-gantt-day-width"), 24, 120));
+        setProperty(element, "--gantt-bar-offset", safeGanttLength(element.getAttribute("data-gantt-bar-offset"), 0, 500000));
+        setProperty(element, "--gantt-bar-width", safeGanttLength(element.getAttribute("data-gantt-bar-width"), 0, 500000));
+    }
+
+    function visit(node) {
+        if (!(node instanceof Element)) return;
+        if (node.matches(OBSERVED_SELECTOR)) applyDynamicValues(node);
+        node.querySelectorAll(OBSERVED_SELECTOR).forEach(applyDynamicValues);
+    }
+
+    function initializeDynamicValues() {
+        visit(document.documentElement);
+        if (!window.MutationObserver) return;
+
+        const observer = new MutationObserver(function (records) {
+            records.forEach(function (record) {
+                if (record.type === "attributes") {
+                    applyDynamicValues(record.target);
+                } else {
+                    record.addedNodes.forEach(visit);
+                }
+            });
+        });
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: OBSERVED_ATTRIBUTES,
+            childList: true,
+            subtree: true
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initializeDynamicValues, {once: true});
+    } else {
+        initializeDynamicValues();
+    }
 })();

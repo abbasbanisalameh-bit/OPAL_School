@@ -2,52 +2,37 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>كشف حساب ولي الأمر</title>
-  <link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r159-unified-timetable-workspace">
+  <link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r162-single-stylesheet-local-assets">
 </head>
-<body class="opal-standalone-opal_school_templates_parent_portal_family_statement_print_html">
-  <button type="button" onclick="window.print()"><i class="bi bi-printer"></i> طباعة كشف الحساب</button>
-
-  <header>
-    <div>
-      <h1>كشف حساب ولي الأمر</h1>
-      <h2>{{ family.guardian_name|default:"ولي أمر" }}</h2>
-      <div>رقم الملف: {{ family.family_code|default:"-" }} · {{ family.phone|default:"-" }}</div>
-    </div>
-    <div>تاريخ الطباعة: {% now "Y-m-d H:i" %}</div>
-  </header>
-
-  <div class="stats">
-    <div class="box">الأبناء<br><b>{{ totals.students_count }}</b></div>
-    <div class="box">رسوم {{ totals.current_year.name|default:"السنة الحالية" }}<br><b>{{ totals.total|floatformat:2 }}</b></div>
-    <div class="box">مدفوع السنة الحالية<br><b>{{ totals.paid|floatformat:2 }}</b></div>
-    <div class="box">متبقي السنة الحالية<br><b>{{ totals.remaining|floatformat:2 }}</b></div>
-    <div class="box">متبقيات السنوات السابقة<br><b>{{ totals.previous_debt|floatformat:2 }}</b></div>
-    <div class="box">الإجمالي المطلوب<br><b>{{ totals.combined_remaining|floatformat:2 }}</b></div>
-  </div>
-
-  <h2>ملخص الأبناء</h2>
-  <table>
-    <thead><tr><th>الطالب</th><th>الصف</th><th>رسوم السنة الحالية</th><th>مدفوع السنة الحالية</th><th>متبقي السنة الحالية</th><th>متبقيات السنوات السابقة</th><th>الإجمالي المطلوب</th><th>الحالة الحالية</th></tr></thead>
-    <tbody>
-    {% for card in cards %}
-    <tr><td>{{ card.student.full_name }}</td><td>{{ card.student.class_display }}</td><td>{{ card.total|floatformat:2 }}</td><td>{{ card.paid|floatformat:2 }}</td><td>{{ card.remaining|floatformat:2 }}</td><td>{{ card.previous_debt.total|floatformat:2 }}</td><td>{{ card.combined_remaining|floatformat:2 }}</td><td>{{ card.status_label }}</td></tr>
-    {% empty %}<tr><td colspan="8">لا يوجد أبناء مرتبطون بهذا الحساب.</td></tr>{% endfor %}
-    </tbody>
-  </table>
-
-  <h2>الإيصالات</h2>
-  <table>
-    <thead><tr><th>الإيصال</th><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>المتبقي بعد العملية</th></tr></thead>
-    <tbody>
-    {% for p in payments %}
-    <tr><td>{{ p.receipt_number }}</td><td>{{ p.created_at|date:"Y-m-d H:i" }}</td><td>{{ p.payment_period_label }} — {{ p.get_scope_display }}</td><td>{{ p.total_amount|floatformat:2 }}</td><td>{{ p.total_due_after|floatformat:2 }}</td></tr>
-    {% empty %}<tr><td colspan="5">لا توجد إيصالات مسجلة.</td></tr>{% endfor %}
-    </tbody>
-  </table>
-
-  <div class="signatures"><div>توقيع ولي الأمر: __________________</div><div>توقيع المحاسب: __________________</div><div>ختم المدرسة: __________________</div></div>
+<body class="opal-print-document opal-family-statement opal-standalone-opal_school_templates_parent_portal_family_statement_print_html">
+  <div class="screen-toolbar no-print"><button type="button" onclick="window.print()"><i class="bi bi-printer-fill"></i> طباعة كشف الحساب</button></div>
+  <main class="receipt-sheet">
+    <section class="receipt-copy">
+      <div class="copy-badge">كشف مالي</div>
+      {% include "includes/opal_receipt_brand.html" with school=family.school %}
+      <div class="receipt-document-meta"><span>ولي الأمر: {{ family.guardian_name|default:"ولي أمر" }}</span><span>رقم الملف: {{ family.family_code|default:"-" }} · {{ family.phone|default:"-" }}</span><span>تاريخ الطباعة: {% now "Y-m-d H:i" %}</span></div>
+      <h2 class="receipt-title">كشف حساب ولي الأمر</h2>
+      <div class="statement-stats">
+        <div><span>الأبناء</span><strong>{{ totals.students_count|default_if_none:"غير محدد" }}</strong></div>
+        <div><span>رسوم {{ totals.current_year.name|default:"السنة الحالية" }}</span><strong>{{ totals.total|floatformat:2 }}</strong></div>
+        <div><span>مدفوع السنة الحالية</span><strong>{{ totals.paid|floatformat:2 }}</strong></div>
+        <div><span>متبقي السنة الحالية</span><strong>{{ totals.remaining|floatformat:2 }}</strong></div>
+        <div><span>متبقيات السنوات السابقة</span><strong>{{ totals.previous_debt|floatformat:2 }}</strong></div>
+        <div><span>الإجمالي المطلوب</span><strong>{{ totals.combined_remaining|floatformat:2 }}</strong></div>
+      </div>
+      <h3 class="receipt-section-title">ملخص الأبناء</h3>
+      <div class="table-responsive"><table class="allocations"><thead><tr><th>الطالب</th><th>الصف</th><th>رسوم السنة الحالية</th><th>مدفوع السنة الحالية</th><th>متبقي السنة الحالية</th><th>متبقيات السنوات السابقة</th><th>الإجمالي المطلوب</th><th>الحالة الحالية</th></tr></thead><tbody>
+        {% for card in cards %}<tr><td>{{ card.student.full_name }}</td><td>{{ card.student.class_display }}</td><td>{{ card.total|floatformat:2 }}</td><td>{{ card.paid|floatformat:2 }}</td><td>{{ card.remaining|floatformat:2 }}</td><td>{{ card.previous_debt.total|floatformat:2 }}</td><td>{{ card.combined_remaining|floatformat:2 }}</td><td>{{ card.status_label }}</td></tr>{% empty %}<tr><td colspan="8">لا يوجد أبناء مرتبطون بهذا الحساب.</td></tr>{% endfor %}
+      </tbody></table></div>
+      <h3 class="receipt-section-title">الإيصالات المسجلة</h3>
+      <div class="table-responsive"><table class="allocations"><thead><tr><th>الإيصال</th><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>المتبقي بعد العملية</th></tr></thead><tbody>
+        {% for p in payments %}<tr><td>{{ p.receipt_number }}</td><td>{{ p.created_at|date:"Y-m-d H:i" }}</td><td>{{ p.payment_period_label }} — {{ p.get_scope_display }}</td><td>{{ p.total_amount|floatformat:2 }}</td><td>{{ p.total_due_after|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="5">لا توجد إيصالات مسجلة.</td></tr>{% endfor %}
+      </tbody></table></div>
+      <div class="signatures"><div><div class="sig-line"></div><strong>توقيع ولي الأمر</strong></div><div><div class="sig-line"></div><strong>توقيع المحاسب</strong></div><div><div class="sig-line"></div><strong>ختم المدرسة</strong></div></div>
+      <div class="receipt-footer">كشف رسمي صادر من OPAL ERP — يحفظ تفاصيل الأبناء والرسوم والإيصالات كما هي في السجلات المعتمدة.</div>
+    </section>
+  </main>
 </body>
 </html>

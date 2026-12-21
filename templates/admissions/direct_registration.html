@@ -180,7 +180,7 @@ function checkSiblingSmart(){
         const siblingDisplay = document.getElementById('siblingStudentDisplay');
 
         if(data.has_sibling){
-            if(sibling && data.sibling_id){ sibling.value = String(data.sibling_id); }
+            if(sibling){ sibling.value = data.sibling_id ? String(data.sibling_id) : ''; }
             if(siblingDisplay){ siblingDisplay.value = data.sibling_name || ''; }
             if(data.apply_discount){
                 if(discount && (!discount.value || discount.value === 'none' || discount.value === 'sibling')){ discount.value = 'sibling'; }

@@ -8,6 +8,21 @@ existing builder to preserve current behaviour.
 from .student360 import build_student_360_context
 
 
-def build_student_profile_context(student):
-    """Return the canonical context used by student profile and print views."""
-    return build_student_360_context(student)
+def build_student_profile_context(
+    student,
+    *,
+    visible_student_ids=None,
+    visible_family_ids=None,
+    school=None,
+    branch=None,
+    include_financial=True,
+):
+    """Return the canonical profile context under the caller's data scope."""
+    return build_student_360_context(
+        student,
+        visible_student_ids=visible_student_ids,
+        visible_family_ids=visible_family_ids,
+        school=school,
+        branch=branch,
+        include_financial=include_financial,
+    )

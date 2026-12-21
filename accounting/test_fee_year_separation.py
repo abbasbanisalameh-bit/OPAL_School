@@ -196,6 +196,7 @@ class FeeYearSeparationTests(TestCase):
             user=self.user,
             payment_method="cash",
             operation_token=uuid.uuid4(),
+            school=self.school,
         )
 
         self.first_previous.refresh_from_db()
@@ -222,6 +223,7 @@ class FeeYearSeparationTests(TestCase):
                 user=self.user,
                 payment_method="cash",
                 operation_token=uuid.uuid4(),
+                school=self.school,
             )
 
         self.assertFalse(FeePayment.objects.exists())
@@ -243,6 +245,7 @@ class FeeYearSeparationTests(TestCase):
                 user=self.user,
                 payment_method="cash",
                 operation_token=uuid.uuid4(),
+                school=self.school,
             )
 
         self.assertEqual(self.first_previous.remaining, Decimal("250.00"))

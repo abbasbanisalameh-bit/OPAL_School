@@ -1,28 +1,28 @@
-from collections import defaultdict
-from decimal import Decimal
-
 from academics.models import Enrollment
 from exams.models import StudentMark
 from teachers.models import Homework
 
 
-def current_enrollment(student):
+def current_enrollment(student, *, school=None):
+    enrollments = Enrollment.objects.filter(student=student, status="active")
+    if school is not None:
+        enrollments = enrollments.filter(academic_year__school=school)
     return (
-        Enrollment.objects.filter(student=student, status="active")
+        enrollments
         .select_related("academic_year", "grade", "section")
         .order_by("-academic_year__start_date", "-pk")
         .first()
     )
 
 
-def student_class_rank(student):
+def student_class_rank(student, *, school=None):
     from exams.analytics import student_class_rank as official_student_class_rank
 
-    return official_student_class_rank(student)
+    return official_student_class_rank(student, school=school)
 
 
-def homework_for_student(student):
-    enrollment = current_enrollment(student)
+def homework_for_student(student, *, school=None):
+    enrollment = current_enrollment(student, school=school)
     if enrollment is None or enrollment.section_id is None:
         return Homework.objects.none()
     return (
@@ -37,8 +37,8 @@ def homework_for_student(student):
     )
 
 
-def homework_rows_for_students(students):
-    rows = []
-    for student in students:
-        rows.append({"student": student, "items": homework_for_student(student)})
-    return rows
+def homework_rows_for_students(students, *, school=None):
+    return [
+        {"student": student, "items": homework_for_student(student, school=school)}
+        for student in students
+    ]

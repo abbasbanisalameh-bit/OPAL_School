@@ -23,12 +23,12 @@ class CoreTestStabilityLegacyContractTests(SimpleTestCase):
         tests = source("core/tests_system_updates.py")
         self.assertGreaterEqual(tests.count("TemporaryDirectory(ignore_cleanup_errors=True)"), 8)
         self.assertIn("test_sqlite_safety_snapshot_restores_the_pre_update_state", tests)
-        self.assertIn("test_database_safety_retention_keeps_only_five_latest_snapshots", tests)
+        self.assertIn("test_database_safety_preserves_three_verified_snapshots_under_quota", tests)
 
-    def test_historical_r24_identity_migration_never_downgrades_newer_source(self):
+    def test_historical_r24_identity_migration_uses_shared_newer_identity_guard(self):
         migration = source("core/migrations/0013_r24_migration_identity_ordering_fix.py")
-        self.assertIn('existing_revision > MANIFEST["package_revision"]', migration)
-        self.assertIn("current_manifest", migration)
+        self.assertIn("from core.release_identity_migrations import manifest_is_newer", migration)
+        self.assertIn("if manifest_is_newer(current_manifest, MANIFEST):", migration)
         self.assertIn("return", migration)
 
     def test_current_release_identity_meets_r25_floor(self):

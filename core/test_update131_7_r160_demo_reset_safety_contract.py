@@ -39,11 +39,16 @@ def test_demo_records_are_marked_and_custom_sizes_fail_before_reset():
     assert system_data.index("if supplied_counts != expected_counts:") < reset_index
 
 
-def test_release_identity_advances_from_r159_without_schema_changes():
+def test_release_identity_remains_forward_compatible_with_migration_metadata():
     manifest = json.loads(source("OPAL_UPDATE_MANIFEST.json"))
     release_name = source("OPAL_RELEASE_NAME.txt").strip()
-    assert manifest["package_revision"] == 160
-    assert manifest["baseline"].endswith("R159 - Unified Timetable Workspace")
+    assert manifest["package_revision"] >= 160
     assert manifest["version"] == source("OPAL_VERSION.txt").strip() == "131.7"
     assert manifest["version_name"] == release_name
-    assert manifest["code_only"] is True
+    assert release_name.startswith("OPAL Update 131.7 R")
+    assert manifest["baseline"]
+    assert manifest.get("code_only") in (True, False)
+    if manifest["code_only"] is False:
+        assert manifest["database_changes"] is True
+        assert manifest["model_changes"] is True
+        assert manifest["migration_changes"] is True

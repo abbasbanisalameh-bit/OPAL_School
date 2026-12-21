@@ -32,7 +32,8 @@ class Update116ExecutiveDashboardContractTests(SimpleTestCase):
 
     def test_reference_kpis_have_distinct_visual_classes(self):
         source = EXECUTIVE_CSS.read_text(encoding="utf-8")
-        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", source)
+        compact = "".join(source.split())
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", compact)
         for name in (
             "opal-dashboard-kpi",
             "kpi-students",
@@ -44,10 +45,11 @@ class Update116ExecutiveDashboardContractTests(SimpleTestCase):
 
     def test_announcement_uses_gold_text_and_multicolour_icon_only(self):
         source = POLISH_CSS.read_text(encoding="utf-8")
-        self.assertIn("OPAL Update 116 — announcement text only in gold", source)
-        self.assertIn("color:#e7bd54!important", source)
-        self.assertIn("linear-gradient(135deg,#38bdf8", source)
-        self.assertNotIn(".opal-topbar-ribbon{background:linear-gradient", source)
+        compact = "".join(source.split())
+        self.assertIn(".opal-topbar-announcement", source)
+        self.assertIn("color:#e7bd54!important", compact)
+        self.assertIn("linear-gradient(135deg,#38bdf8", compact)
+        self.assertNotIn(".opal-topbar-ribbon{background:linear-gradient", compact)
 
     def test_static_cache_keys_point_to_update_116(self):
         source = BASE_TEMPLATE.read_text(encoding="utf-8")

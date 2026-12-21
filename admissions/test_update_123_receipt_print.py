@@ -13,12 +13,12 @@ class ReceiptPrintUpdate123Tests(SimpleTestCase):
 
     def _assert_standalone_receipt(self, name):
         text = self._template(name)
-        css = self._css()
+        css = "".join(self._css().split())
         self.assertNotIn('{% extends "base/base.html" %}', text)
         self.assertIn("{% load static %}", text)
         self.assertIn("{% for copy_title in receipt_copies %}", text)
-        self.assertIn("size:A4 landscape", css)
-        self.assertIn("grid-template-columns:1fr 1fr", css)
+        self.assertIn("size:A4landscape", css)
+        self.assertIn("grid-template-columns:1fr1fr", css)
         self.assertIn(".screen-toolbar", css)
         self.assertIn("display:none!important", css)
         self.assertIn("width:297mm", css)

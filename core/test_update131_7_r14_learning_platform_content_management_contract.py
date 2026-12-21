@@ -43,7 +43,7 @@ class LearningPlatformContentManagementContractTests(SimpleTestCase):
         ]:
             self.assertIn(f"class {class_name}", forms)
         self.assertIn("def platform_manager_required", views)
-        self.assertIn("is_management_user(request.user)", views)
+        self.assertIn("is_platform_manager(request.user)", views)
 
     def test_mutations_are_post_protected_and_publish_has_minimum_content_gate(self):
         views = source("learning_platform/views.py")

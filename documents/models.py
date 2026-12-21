@@ -50,6 +50,20 @@ class DocumentTemplate(models.Model):
 class IssuedDocument(models.Model):
     STATUS_CHOICES = [("active", "فعّالة"), ("cancelled", "ملغاة")]
 
+    school = models.ForeignKey(
+        "core.School",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="issued_documents",
+    )
+    branch = models.ForeignKey(
+        "core.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="issued_documents",
+    )
     template = models.ForeignKey(DocumentTemplate, on_delete=models.SET_NULL, null=True, blank=True)
     student = models.ForeignKey("students.Student", on_delete=models.SET_NULL, null=True, blank=True)
     teacher = models.ForeignKey("teachers.Teacher", on_delete=models.SET_NULL, null=True, blank=True, related_name="issued_documents")

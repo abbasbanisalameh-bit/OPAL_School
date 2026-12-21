@@ -1102,13 +1102,20 @@ def synchronize_today_assignments(*, school):
 
 
 
-def _notify_transport_change(*, school, title, message, event_key, link_name="transport:trip-list", level="info"):
-    """Best-effort operational notifications; transport data remains authoritative."""
+def _notify_transport_change(*, school, title, message, event_key, link="", link_name="transport:trip-list", level="info"):
+    """Best-effort notifications with a concrete local transport destination."""
     try:
-        from enterprise_ops.services import notify_management, notify
+        from enterprise_ops.services import notify_management
         from django.urls import reverse
-        link = reverse(link_name)
-        notify_management(title, message, level=level, link=link, event_key=event_key)
+        link = link or reverse(link_name)
+        notify_management(
+            title,
+            message,
+            level=level,
+            link=link,
+            event_key=event_key,
+            school=school,
+        )
         return notify_management
     except Exception:
         return None
@@ -1534,11 +1541,13 @@ def reconcile_transport_after_registration_change(*, registration, school, chang
     projection = _repair_registration_operational_projection(registration=registration, school=school)
     result["registration_projection"] = projection
     student_name = getattr(getattr(registration, "student", None), "full_name", None) or f"التسجيل {registration.pk}"
+    from django.urls import reverse
     _notify_transport_change(
         school=school,
         title="تحديث مواصلات الأبناء",
         message=f"تم {change_reason} للابن {student_name}، وتم تحديث الجولات المستقبلية تلقائيًا.",
         event_key=f"transport-subscription:{registration.pk}:{timezone.now().isoformat()}",
+        link=f"{reverse('transport:assignment-list')}?registration={registration.pk}",
     )
     return {"group": group_result, "operations": result}
 
@@ -1573,11 +1582,13 @@ def reconcile_transport_after_family_location_change(*, family, school):
         rebuilt_future += 1
         missing_future += rebuilt["missing_locations"]
 
+    from django.urls import reverse
     _notify_transport_change(
         school=school,
         title="تحديث موقع مواصلات الأبناء",
         message="تم اعتماد موقع الأبناء الجديد وإعادة ترتيب محطات الجولات المخططة تلقائيًا. لم تتغير عضوية المجموعة تلقائيًا.",
         event_key=f"transport-location:{family.pk}:{family.transport_location.updated_at.isoformat()}",
+        link=reverse("transport:family-location-edit", kwargs={"family_id": family.pk}),
         level="info",
     )
 
@@ -1612,28 +1623,36 @@ def _family_for_student(student_id):
 
 
 def active_trip_for_parent(user):
-    """Return the first active trip carrying one of the family's eligible children.
+    """Return the first active trip carrying an eligible child in the family's school.
 
     The operational projection (TransportAssignment) is preferred, but stable
     planning-group membership is also accepted as a recovery source. This keeps
     parent tracking working for rounds created before assignments were repaired.
     """
-    from parent_portal.models import FamilyStudent
+    from parent_portal.workflow import authorized_family_student_links, family_for_user
     from .models import TransportAssignment, TransportGroupMember, TransportTrip
 
+    family = family_for_user(user)
+    if family is None or not family.school_id:
+        return None
     student_ids = list(
-        FamilyStudent.objects
-        .filter(family__user=user, is_active=True, student__is_active=True)
+        authorized_family_student_links(family)
+        .filter(student__is_active=True)
         .values_list("student_id", flat=True)
     )
     if not student_ids:
         return None
 
-    # Prefer the canonical operational projection.
+    # Prefer the canonical operational projection, always bounded to the
+    # owning school's registrations and trips.
     assigned_trip_ids = set()
     for trip_id in TransportAssignment.objects.filter(
         is_active=True,
         registration__student_id__in=student_ids,
+        registration__school_id=family.school_id,
+    ).filter(
+        Q(morning_trip__school_id=family.school_id)
+        | Q(return_trip__school_id=family.school_id)
     ).values_list("morning_trip_id", "return_trip_id"):
         if trip_id[0]:
             assigned_trip_ids.add(trip_id[0])
@@ -1646,7 +1665,9 @@ def active_trip_for_parent(user):
         TransportGroupMember.objects
         .filter(
             registration__student_id__in=student_ids,
+            registration__school_id=family.school_id,
             registration__student__is_active=True,
+            group__route__school_id=family.school_id,
             group__is_stable=True,
         )
         .values_list("group_id", flat=True)
@@ -1654,7 +1675,7 @@ def active_trip_for_parent(user):
 
     candidates = (
         TransportTrip.objects
-        .filter(status=TransportTrip.ACTIVE)
+        .filter(school_id=family.school_id, status=TransportTrip.ACTIVE)
         .filter(
             Q(pk__in=assigned_trip_ids) | Q(planning_group_id__in=group_ids)
         )
@@ -1670,6 +1691,7 @@ def active_trip_for_parent(user):
         registrations = TransportAssignment.objects.filter(
             is_active=True,
             registration__student_id__in=student_ids,
+            registration__school_id=family.school_id,
             **{field: trip},
         ).exists()
         if registrations:
@@ -1678,6 +1700,8 @@ def active_trip_for_parent(user):
             if TransportGroupMember.objects.filter(
                 group_id=trip.planning_group_id,
                 registration__student_id__in=student_ids,
+                registration__school_id=family.school_id,
+                group__route__school_id=family.school_id,
                 registration__student__is_active=True,
                 registration__transport_type__in=(
                     ("go", "both") if trip.direction == TransportTrip.MORNING
@@ -1699,7 +1723,11 @@ def transport_registrations_for_trip(*, trip):
     field = "morning_trip" if trip.direction == "morning" else "return_trip"
     rows = list(
         TransportAssignment.objects
-        .filter(is_active=True, **{field: trip})
+        .filter(
+            is_active=True,
+            registration__school_id=trip.school_id,
+            **{field: trip},
+        )
         .select_related("registration__student", "driver")
     )
     by_id = {row.registration_id: row for row in rows}
@@ -1707,6 +1735,8 @@ def transport_registrations_for_trip(*, trip):
     if trip.planning_group_id:
         fallback = TransportGroupMember.objects.filter(
             group_id=trip.planning_group_id,
+            registration__school_id=trip.school_id,
+            group__route__school_id=trip.school_id,
         ).select_related("registration__student")
         allowed_types = ("go", "both") if trip.direction == "morning" else ("return", "both")
         for member in fallback:
@@ -1722,13 +1752,15 @@ def transport_registrations_for_trip(*, trip):
 
 
 def _family_student_ids_for_user(user):
-    from parent_portal.models import FamilyStudent
-    family = (
-        FamilyStudent.objects
-        .filter(family__user=user, is_active=True)
+    from parent_portal.workflow import authorized_family_student_links, family_for_user
+
+    family = family_for_user(user)
+    if family is None:
+        return []
+    return list(
+        authorized_family_student_links(family)
         .values_list("student_id", flat=True)
     )
-    return list(family)
 
 
 @transaction.atomic

@@ -34,7 +34,8 @@ def run_dashboard_truth_audit() -> dict[str, object]:
             'feedback_satisfaction_snapshot(today=today, school=school)',
         ),
         "enterprise_ops/services.py": (
-            "feedback_total = participation_qs.count()",
+            "aggregate = base.aggregate(**aggregate_fields)",
+            '"feedback_total": Count("id", filter=participation_q, distinct=True)',
             "both_positive / paired_total",
             "feedback_data_available",
             "school=school",

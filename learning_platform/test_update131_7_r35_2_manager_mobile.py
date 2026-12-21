@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import Role, UserProfile
 from core.models import School
 
 from .models import (
@@ -16,13 +17,17 @@ from .models import (
 
 class R352ManagerMobileTests(TestCase):
     def setUp(self):
+        platform_admin_role, _created = Role.objects.get_or_create(
+            code="super_admin", defaults={"name": "مدير النظام"}
+        )
         self.manager = User.objects.create_user(
             username="opal-mobile-manager",
             password="Secret@123",
-            is_staff=True,
+            is_staff=False,
             first_name="مدير",
             last_name="أوبال",
         )
+        UserProfile.objects.create(user=self.manager, role=platform_admin_role)
         self.school = School.objects.create(name="مدرسة R35.2")
 
     def login_manager(self):
@@ -66,6 +71,30 @@ class R352ManagerMobileTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["error"]["code"], "unsupported_school_account")
+
+    def test_staff_and_school_management_roles_cannot_receive_platform_manager_tokens(self):
+        principal_role = Role.objects.create(code="principal", name="مدير المدرسة")
+        cases = (
+            ("staff-only-r352", True, None),
+            ("principal-r352", False, principal_role),
+        )
+        for username, is_staff, role in cases:
+            with self.subTest(username=username):
+                user = User.objects.create_user(
+                    username=username,
+                    password="Secret@123",
+                    is_staff=is_staff,
+                )
+                if role is not None:
+                    UserProfile.objects.create(user=user, role=role)
+                response = self.client.post(
+                    reverse("learning_platform:api_school_login"),
+                    data=json.dumps({"username": username, "password": "Secret@123"}),
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["error"]["code"], "unsupported_school_account")
+        self.assertEqual(LearningManagerAPIToken.objects.count(), 0)
 
     def test_manager_dashboard_requires_manager_token_and_returns_platform_stats(self):
         url = reverse("learning_platform:api_manager_dashboard")
@@ -133,6 +162,23 @@ class R352ManagerMobileTests(TestCase):
         data = response.json()["data"]
         self.assertTrue(data["parent_default_enabled"])
         self.assertFalse(data["teacher_sso_enabled"])
+
+    def test_manager_token_is_invalidated_when_the_platform_role_is_removed(self):
+        raw_token = self.login_manager()
+        token = LearningManagerAPIToken.objects.get()
+        school_role = Role.objects.create(code="principal", name="مدير المدرسة")
+        profile = self.manager.profile
+        profile.role = school_role
+        profile.save(update_fields=["role"])
+
+        token.refresh_from_db()
+        self.assertFalse(token.is_valid)
+        response = self.client.get(
+            reverse("learning_platform:api_manager_dashboard"),
+            HTTP_AUTHORIZATION=f"Bearer {raw_token}",
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"]["code"], "invalid_token")
 
     def test_manager_logout_revokes_manager_token(self):
         raw_token = self.login_manager()

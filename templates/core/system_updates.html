@@ -55,7 +55,7 @@
             <button type="button" class="opal-update-source-btn {% if active_tab == 'github' %}is-active{% endif %}" data-update-source="github" role="tab" aria-selected="{% if active_tab == 'github' %}true{% else %}false{% endif %}"><i class="bi bi-github"></i> نسخ GitHub</button>
             <form method="post" action="{% url 'core:open_system_console' %}" class="d-inline-flex">
                 {% csrf_token %}
-                <button class="opal-update-source-btn opal-update-console-btn" type="submit"><i class="bi bi-terminal-fill"></i> كونسول</button>
+                <button class="opal-update-source-btn opal-update-console-btn" type="submit"><i class="bi bi-terminal-fill"></i> فتح كونسول</button>
             </form>
         </div>
     </div>

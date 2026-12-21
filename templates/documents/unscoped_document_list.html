@@ -1,0 +1,30 @@
+{% extends "base/base.html" %}
+{% block title %}الوثائق غير محددة المدرسة | OPAL ERP{% endblock %}
+{% block page_title %}مراجعة الوثائق التاريخية غير محددة المدرسة{% endblock %}
+{% block page_subtitle %}قائمة قراءة فقط للسجلات التي لم يمكن إسنادها بأمان إلى مدرسة أثناء ترحيل النطاق.{% endblock %}
+{% block content %}
+<div class="alert alert-warning" role="alert">
+  هذه السجلات محفوظة كما هي لأن المستفيد غير معروف أو مرتبط بأكثر من مدرسة. لا تُنسب الوثيقة إلى مدرسة بالتخمين؛ راجع مصدرها وسجلاتها خارج هذه الشاشة قبل أي معالجة.
+</div>
+<div class="opal-card">
+  <div class="table-responsive">
+    <table class="opal-table">
+      <thead><tr><th>رقم الوثيقة</th><th>العنوان</th><th>المستفيد</th><th>تاريخ الإصدار</th><th>الحالة</th><th></th></tr></thead>
+      <tbody>
+        {% for doc in documents %}
+          <tr>
+            <td class="fw-bold">{{ doc.document_number }}</td>
+            <td>{{ doc.title }}</td>
+            <td>{{ doc.student|default:doc.teacher|default:doc.guardian|default:doc.applicant_name }}</td>
+            <td>{{ doc.issued_at|date:"Y-m-d H:i" }}</td>
+            <td>{{ doc.get_status_display }}</td>
+            <td><a class="btn btn-sm btn-outline-primary" href="{% url 'documents:unscoped_document_detail' doc.pk %}">مراجعة للقراءة</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="text-center text-secondary">لا توجد وثائق غير محددة المدرسة.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -19,11 +19,12 @@ class LearningPlatformManagerGatewayContractTests(SimpleTestCase):
         urls = source("learning_platform/urls.py")
         workflow = source("core/workflow_catalog.py")
         self.assertIn('@login_required(login_url="login")', views)
-        self.assertIn("is_management_user(request.user)", views)
+        self.assertIn("is_platform_manager(request.user)", views)
+        self.assertIn('platform_manager_only=True', workflow)
         self.assertIn('path("manage/", views.manager_dashboard, name="manager_dashboard")', urls)
         self.assertIn('"learning-platform"', workflow)
         self.assertIn('"learning_platform:manager_dashboard"', workflow)
-        self.assertIn('{"label": "المنصة التعليمية", "items": ("learning-platform",)}', workflow)
+        self.assertIn('{"label": "منصة أوبال التعليمية", "items": ("learning-platform",)}', workflow)
 
     def test_platform_users_keep_independent_login_and_registration(self):
         urls = source("learning_platform/urls.py")
@@ -37,7 +38,7 @@ class LearningPlatformManagerGatewayContractTests(SimpleTestCase):
     def test_manager_shell_does_not_embed_erp_sidebar(self):
         template = source("templates/learning_platform/manager_dashboard.html")
         base = source("templates/learning_platform/base.html")
-        self.assertIn("إدارة منصة أوبال التعليمية", template)
+        self.assertIn("إدارة المنصة التعليمية", template)
         self.assertIn("العودة إلى OPAL ERP", template)
         self.assertNotIn("includes/sidebar.html", template + base)
         self.assertNotIn("base/base.html", template + base)

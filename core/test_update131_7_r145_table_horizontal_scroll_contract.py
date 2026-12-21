@@ -1,14 +1,14 @@
 import json
+import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
 import tinycss2
 
+from core.release_contract_assertions import assert_forward_compatible_release_identity
+
 ROOT = Path(__file__).resolve().parents[1]
 CSS = ROOT / "static/css/opal_theme_system.css"
-RELEASE = "OPAL Update 131.7 R145 - Global Table Horizontal Scroll Authority"
-BASELINE = "OPAL Update 131.7 R145 - Unified Tables, Horizontal Scroll & Centered Bottom Navigation"
-CACHE_TOKEN = "opal-131.7-r145-table-horizontal-authority"
 
 
 class R145TableHorizontalScrollContractTests(SimpleTestCase):
@@ -16,12 +16,7 @@ class R145TableHorizontalScrollContractTests(SimpleTestCase):
         return (ROOT / relative).read_text(encoding="utf-8")
 
     def test_release_identity(self):
-        release = self.source("OPAL_RELEASE_NAME.txt").strip()
-        manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
-        self.assertEqual(release, RELEASE)
-        self.assertEqual(manifest["version_name"], release)
-        self.assertEqual(manifest["package_revision"], 145)
-        self.assertEqual(manifest["baseline"], BASELINE)
+        assert_forward_compatible_release_identity(self, self.source, min_revision=145)
 
     def test_css_parses_without_errors(self):
         rules = tinycss2.parse_stylesheet(CSS.read_text(encoding="utf-8"), skip_whitespace=True, skip_comments=True)
@@ -30,21 +25,43 @@ class R145TableHorizontalScrollContractTests(SimpleTestCase):
     def test_single_shared_css_file_contracts(self):
         css = CSS.read_text(encoding="utf-8")
         rules = tinycss2.parse_stylesheet(css, skip_whitespace=True, skip_comments=True)
-        top_level_root = [r for r in rules if r.type == "qualified-rule" and tinycss2.serialize(r.prelude).strip() == ":root"]
-        top_level_green = [r for r in rules if r.type == "qualified-rule" and tinycss2.serialize(r.prelude).strip() == 'html[data-opal-theme="green"]']
-        top_level_light = [r for r in rules if r.type == "qualified-rule" and tinycss2.serialize(r.prelude).strip() == 'html[data-opal-theme="light"]']
-        self.assertEqual(len(top_level_root), 1)
+        top_level_root = [
+            rule for rule in rules
+            if rule.type == "qualified-rule" and tinycss2.serialize(rule.prelude).strip() == ":root"
+        ]
+        opal_roots = [
+            rule for rule in top_level_root
+            if "--opal-content-max" in tinycss2.serialize(rule.content)
+        ]
+        top_level_green = [
+            rule for rule in rules
+            if rule.type == "qualified-rule"
+            and tinycss2.serialize(rule.prelude).strip() == 'html[data-opal-theme="green"]'
+        ]
+        top_level_light = [
+            rule for rule in rules
+            if rule.type == "qualified-rule"
+            and tinycss2.serialize(rule.prelude).strip() == 'html[data-opal-theme="light"]'
+        ]
+        self.assertGreaterEqual(len(top_level_root), 2)  # vendor root + OPAL theme root
+        self.assertEqual(len(opal_roots), 1)
         self.assertEqual(len(top_level_green), 1)
         self.assertEqual(len(top_level_light), 1)
-        self.assertIn("OPAL Update 131.7 R145", css)
+        self.assertIn("OPAL R152", css)
         self.assertIn("width: max-content", css)
         self.assertIn("white-space: nowrap", css)
         self.assertIn("left: 50%", css)
         self.assertIn("translateX(-50%)", css)
 
-    def test_cache_busting_uses_r145(self):
+    def test_cache_busting_uses_current_release(self):
+        manifest = json.loads(self.source("OPAL_UPDATE_MANIFEST.json"))
         for relative in ("templates/base/base.html", "templates/parent_portal/family_statement_print.html"):
-            self.assertIn(CACHE_TOKEN, self.source(relative), msg=relative)
+            match = re.search(
+                r"opal_theme_system\.css' %\}\?v=([^\"\s]+)",
+                self.source(relative),
+            )
+            self.assertIsNotNone(match, relative)
+            self.assertIn(f"r{manifest['package_revision']}-", match.group(1), relative)
 
     def test_previous_r143_update_center_contracts_remain(self):
         template = self.source("templates/core/system_updates.html")

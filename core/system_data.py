@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -10,8 +11,6 @@ from django.contrib.auth.models import Group, User
 from django.db import transaction
 from django.utils import timezone
 
-
-DEFAULT_ACCOUNT_PASSWORD = "Opal@12345"
 
 DEMO_STUDENT_COUNT = 500
 DEMO_GUARDIAN_COUNT = 200
@@ -594,11 +593,11 @@ def _seed_transport_demo(*, school, students, families, family_by_index, student
         username = f"driver_demo_{idx:02d}"
         driver_user, created = User.objects.get_or_create(
             username=username,
-            defaults={"first_name": name, "is_active": True, "password": make_password(DEFAULT_ACCOUNT_PASSWORD)},
+            defaults={"first_name": name, "is_active": True, "password": make_password(secrets.token_urlsafe(32))},
         )
         if not created:
             driver_user.first_name = name
-            driver_user.set_password(DEFAULT_ACCOUNT_PASSWORD)
+            driver_user.set_password(secrets.token_urlsafe(32))
             driver_user.is_active = True
             driver_user.save(update_fields=["first_name", "password", "is_active"])
         UserProfile.objects.update_or_create(
@@ -873,7 +872,6 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
 
     parent_role, _ = Role.objects.get_or_create(code="parent", defaults={"name": "ولي أمر", "description": "حساب ولي أمر"})
     teacher_role, _ = Role.objects.get_or_create(code="teacher", defaults={"name": "معلم", "description": "حساب معلم"})
-    password_hash = make_password(DEFAULT_ACCOUNT_PASSWORD)
     male_names = ["أحمد", "محمد", "عمر", "يوسف", "خالد", "محمود", "إبراهيم", "حمزة", "ياسر", "معاذ"]
     female_names = ["مريم", "سارة", "ليان", "نور", "تالا", "رنا", "هدى", "دانا", "آية", "لينا"]
     family_names = ["الحداد", "الخطيب", "النجار", "العلي", "العبادي", "العمري", "الزعبي", "المصري", "الرفاعي", "الشامي", "الحسن", "النعيمي"]
@@ -903,10 +901,21 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
     account_rows = []
     for index in range(1, teacher_count + 1):
         *_, name = generated_name(index, female=index % 2 == 0)
-        account_rows.append(User(username=f"teacher_{index:03d}", password=password_hash, first_name=name, email=f"teacher{index:03d}@opal-school.edu", is_active=True))
+        account_rows.append(User(
+            username=f"teacher_{index:03d}",
+            password=make_password(secrets.token_urlsafe(32)),
+            first_name=name,
+            email=f"teacher{index:03d}@opal-school.edu",
+            is_active=True,
+        ))
     for index in range(1, guardian_count + 1):
         identity = family_identity(index)
-        account_rows.append(User(username=f"guardian_{index:03d}", password=password_hash, first_name=identity["guardian_name"], is_active=True))
+        account_rows.append(User(
+            username=f"guardian_{index:03d}",
+            password=make_password(secrets.token_urlsafe(32)),
+            first_name=identity["guardian_name"],
+            is_active=True,
+        ))
     User.objects.bulk_create(account_rows)
     teacher_users = {row.username: row for row in User.objects.filter(username__startswith="teacher_")}
     guardian_users = {row.username: row for row in User.objects.filter(username__startswith="guardian_")}
@@ -1361,6 +1370,7 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
     ])
     issued_rows = [
         IssuedDocument(
+            school=school, branch=branch,
             template=student_template, student=student, applicant_name=student.full_name,
             document_number=f"DOC-{student.student_number}", title="إثبات طالب",
             content=f"تشير سجلات {school.official_name or school.name} إلى أن الطالب {student.full_name} مسجل في {student.grade}.",
@@ -1368,6 +1378,7 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
         ) for student in students
     ] + [
         IssuedDocument(
+            school=school, branch=branch,
             template=teacher_template, teacher=teacher, applicant_name=teacher.full_name,
             document_number=f"EXP-{teacher.employee_number}", title="شهادة خبرة",
             content=f"تشهد المدرسة بأن {teacher.full_name} يعمل لديها منذ {teacher.hire_date}.",
@@ -1375,6 +1386,7 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
         ) for teacher in teachers
     ] + [
         IssuedDocument(
+            school=school, branch=branch,
             template=guardian_template, guardian=family, applicant_name=family.guardian_name,
             document_number=f"STM-{family.family_code}", title="كشف حساب ولي الأمر",
             content=f"كشف حساب ولي الأمر {family.guardian_name} للعام الدراسي {year.name}.",
@@ -1541,6 +1553,5 @@ def seed_system_data(*, student_count=DEMO_STUDENT_COUNT, teacher_count=DEMO_TEA
         "learning_accounts": len(learning_teacher_by_id) + len(learning_student_by_id),
         "learning_courses": len(school_courses),
         "learning_lessons": len(school_courses) * 2,
-        "password": DEFAULT_ACCOUNT_PASSWORD,
         **academic_demo,
     }

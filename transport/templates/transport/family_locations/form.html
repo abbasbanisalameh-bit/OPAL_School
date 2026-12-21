@@ -1,9 +1,9 @@
 {% extends "base/base.html" %}
+{% load static %}
 {% block title %}موقع الأسرة{% endblock %}
 {% block page_title %}موقع أسرة المواصلات{% endblock %}
 {% block page_subtitle %}تحديد نقطة الاستلام والنزول على الخريطة{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <div class="container-fluid py-4" dir="rtl">
   <div class="d-flex justify-content-between align-items-center mb-3"><div><h2>موقع: {{ family.guardian_name }}</h2><div class="text-muted">الموقع واحد لجميع أبناء الأسرة.</div></div><a href="{% url 'transport:family-location-list' %}" class="btn btn-outline-secondary">العودة للقائمة</a></div>
   <div class="row g-4">
@@ -22,7 +22,7 @@
     <div class="col-xl-7"><div class="card shadow-sm"><div class="card-body"><h5>اختيار الموقع على الخريطة</h5><p class="small text-muted">اضغط على الخريطة لتعيين النقطة، ويمكنك استخدام موقع الجهاز عند الحاجة.</p><div id="family-location-map"></div></div></div></div>
   </div>
 </div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{% static 'vendor/leaflet/leaflet.js' %}?v=1.9.4-r162"></script>
 <script>
 (function(){
  const latInput=document.getElementById('id_latitude'), lonInput=document.getElementById('id_longitude');

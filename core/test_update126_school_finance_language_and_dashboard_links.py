@@ -28,19 +28,19 @@ class Update126SchoolFinanceLanguageAndDashboardLinksTests(SimpleTestCase):
         self.assertNotIn("tx.debit", source)
         self.assertNotIn("tx.credit", source)
 
-    def test_six_management_kpis_are_real_links_to_owning_gateways(self):
+    def test_four_management_kpis_are_real_links_to_owning_gateways(self):
         source = DASHBOARD.read_text(encoding="utf-8")
-        anchors = re.findall(r'<a\b[^>]*class="[^"]*\bopal-kpi-[^"]*"[^>]*>', source)
-        self.assertEqual(len(anchors), 6)
-        expected = (
-            ("students:student_list", "#student-list"),
-            ("teachers:dashboard", ""),
-            ("attendance_v2:dashboard", ""),
-            ("accounting:dashboard", "#fee-summary"),
-            ("accounting:dashboard", "#outstanding-balances"),
-            ("exams:exam_cycle_center", ""),
-        )
-        for route_name, fragment in expected:
-            self.assertIn("{% url '" + route_name + "' %}", source)
+        anchors = re.findall(r'<a\b[^>]*class="[^"]*\bopal-dashboard-kpi\b[^"]*"[^>]*>', source)
+        self.assertEqual(len(anchors), 4)
+        expected = {
+            "kpi-fees": ("accounting:dashboard", "#fee-summary"),
+            "kpi-students": ("students:student_list", "#student-list"),
+            "kpi-attendance": ("dashboard:attendance_detail", ""),
+            "kpi-teachers": ("teachers:dashboard", ""),
+        }
+        for css_class, (route_name, fragment) in expected.items():
+            anchor = next((item for item in anchors if css_class in item), "")
+            self.assertTrue(anchor, css_class)
+            self.assertIn("{% url '" + route_name + "' %}", anchor)
             if fragment:
-                self.assertIn(fragment, source)
+                self.assertIn(fragment, anchor)

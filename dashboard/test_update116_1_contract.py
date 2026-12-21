@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from django.test import SimpleTestCase
 
@@ -9,29 +10,28 @@ BASE_TEMPLATE = ROOT / "templates" / "base" / "base.html"
 
 
 class Update1161KpiThemePersistenceContractTests(SimpleTestCase):
-    def test_kpi_accents_survive_theme_body_class_initialization(self):
+    def test_dashboard_kpis_keep_theme_bound_accent_styles(self):
         source = EXECUTIVE_CSS.read_text(encoding="utf-8")
-        self.assertIn("OPAL Update 116.1 — persist KPI accents", source)
-        self.assertIn('html[data-opal-theme] body .opal-main .opal-executive-kpis .dashboard-card[class*="opal-kpi-"]', source)
-        self.assertIn("background:var(--opal-kpi-bg)!important", source)
-        self.assertIn("border-color:var(--opal-kpi-border)!important", source)
+        self.assertIn("--opal-kpi-accent", source)
+        self.assertIn("var(--opal-glass-bg-strong)", source)
+        self.assertIn("color-mix(in srgb, var(--opal-kpi-accent)", source)
+        for name in ("fees", "students", "attendance", "teachers"):
+            with self.subTest(name=name):
+                self.assertRegex(source, rf"\.opal-dashboard-kpi\.kpi-{name}\s*\{{")
 
-    def test_each_executive_kpi_defines_one_accent_source(self):
+    def test_each_current_executive_kpi_defines_one_accent_source(self):
         source = EXECUTIVE_CSS.read_text(encoding="utf-8")
-        for name in (
-            "opal-kpi-students",
-            "opal-kpi-teachers",
-            "opal-kpi-attendance",
-            "opal-kpi-collection",
-            "opal-kpi-outstanding",
-            "opal-kpi-success",
-        ):
-            rule_start = source.index(f".{name}")
-            rule_end = source.index("}", rule_start)
-            rule = source[rule_start:rule_end]
-            self.assertIn("--opal-kpi-bg:", rule)
-            self.assertIn("--opal-kpi-border:", rule)
+        for name in ("fees", "students", "attendance", "teachers"):
+            with self.subTest(name=name):
+                blocks = re.findall(r"([^{}]+)\{([^{}]*)\}", source)
+                rules = [
+                    body
+                    for selector, body in blocks
+                    if selector.strip() == f".opal-dashboard-kpi.kpi-{name}"
+                ]
+                self.assertEqual(len(rules), 1)
+                self.assertIn("--opal-kpi-accent:", rules[0])
 
-    def test_cache_key_points_to_update_116_1(self):
+    def test_cache_key_uses_the_current_shared_stylesheet(self):
         source = BASE_TEMPLATE.read_text(encoding="utf-8")
         self.assertRegex(source, r"opal_theme_system\.css' %\}\?v=[^\"\s]+")

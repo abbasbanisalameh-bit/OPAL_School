@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.db.models import Sum
 from decimal import Decimal
@@ -26,14 +27,20 @@ def _year_for_school(school):
     return AcademicYear.objects.filter(school=school, is_current=True).first() or AcademicYear.objects.filter(school=school).first()
 
 
-def student_values(student, extras=None):
-    enrollments = list(student.enrollments.select_related("academic_year", "grade").order_by("academic_year__start_date"))
+def student_values(student, extras=None, *, school=None):
+    enrollments_qs = student.enrollments.select_related("academic_year", "grade")
+    if school is not None:
+        enrollments_qs = enrollments_qs.filter(academic_year__school=school)
+    enrollments = list(enrollments_qs.order_by("academic_year__start_date", "pk"))
     current = next((item for item in reversed(enrollments) if item.status == "active"), enrollments[-1] if enrollments else None)
     first = enrollments[0] if enrollments else None
-    school = current.academic_year.school if current else None
-    family_link = student.family_links.filter(is_active=True).select_related("family").first()
+    resolved_school = school or (current.academic_year.school if current else None)
+    family_links = student.family_links.filter(is_active=True)
+    if resolved_school is not None:
+        family_links = family_links.filter(family__school=resolved_school)
+    family_link = family_links.select_related("family").first()
     values = SafeValues({
-        "school_name": getattr(school, "official_name", "") or getattr(school, "name", "مدرسة أوبال الدولية"),
+        "school_name": getattr(resolved_school, "official_name", "") or getattr(resolved_school, "name", "مدرسة أوبال الدولية"),
         "student_name": student.full_name,
         "national_id": student.national_id or "غير مسجل",
         "registration_date": student.enrollment_date or getattr(first, "joined_at", None) or "غير محدد",
@@ -45,7 +52,7 @@ def student_values(student, extras=None):
         "target_grade": "الصف المحدد",
     })
     values.update(extras or {})
-    return school, current, values
+    return resolved_school, current, values
 
 
 def teacher_values(teacher, extras=None):
@@ -73,6 +80,7 @@ def guardian_values(family, extras=None):
         row["previous_remaining"] = student_previous_debt_snapshot(
             student,
             academic_year=year,
+            school=family.school,
         )["total"]
         row["combined_remaining"] = row["remaining"] + row["previous_remaining"]
         rows.append(row)
@@ -122,6 +130,7 @@ def guardian_payload(family, students, year):
         previous_remaining = student_previous_debt_snapshot(
             student,
             academic_year=year,
+            school=family.school,
         )["total"]
         rows.append({
             "student": student.full_name,
@@ -149,9 +158,28 @@ def _student_year_finance(student, year):
     return {"total": total, "paid": paid, "remaining": max(total - paid, Decimal("0.00"))}
 
 
-def create_issued_document(*, template, title, content, user, school, student=None, teacher=None, guardian=None, payload=None):
+def create_issued_document(
+    *, template, title, content, user, school, branch=None,
+    student=None, teacher=None, guardian=None, payload=None
+):
+    if school is None:
+        raise ValidationError("يجب تحديد المدرسة المالكة للوثيقة قبل إصدارها.")
+    if student is not None and not (
+        student.enrollments.filter(academic_year__school=school).exists()
+        or student.registrations.filter(school=school).exists()
+    ):
+        raise ValidationError("لا يوجد قيد أو تسجيل يربط الطالب بالمدرسة المحددة للوثيقة.")
+    if teacher is not None and teacher.school_id != school.pk:
+        raise ValidationError("المعلم لا يتبع المدرسة المحددة للوثيقة.")
+    if guardian is not None and guardian.school_id != school.pk:
+        raise ValidationError("ولي الأمر لا يتبع المدرسة المحددة للوثيقة.")
+    if branch is not None and branch.school_id != school.pk:
+        raise ValidationError("الفرع المحدد لا يتبع المدرسة المالكة للوثيقة.")
+
     settings = document_settings_for(school)
     document = IssuedDocument.objects.create(
+        school=school,
+        branch=branch,
         template=template,
         student=student,
         teacher=teacher,

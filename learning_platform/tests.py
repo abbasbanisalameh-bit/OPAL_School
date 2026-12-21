@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import Role, UserProfile
 from students.models import Student
 
 from .models import (
@@ -46,8 +47,20 @@ from .session_auth import LEARNING_AUTH_VERSION_KEY, LEARNING_SESSION_KEY
 from .security_services import issue_api_token
 
 
+def create_platform_manager_user(username, password, **user_fields):
+    role, _created = Role.objects.get_or_create(
+        code="super_admin", defaults={"name": "مدير النظام"}
+    )
+    user = User.objects.create_user(username=username, password=password, **user_fields)
+    UserProfile.objects.update_or_create(user=user, defaults={"role": role})
+    return user
+
+
 class LearningPlatformIntegrationTests(TestCase):
     password = "Opal-Learning-2026!secure"
+
+    def create_platform_manager(self, username, password, **user_fields):
+        return create_platform_manager_user(username, password, **user_fields)
 
     def create_account(self, *, email="learner@example.com", role=LearningAccount.Role.LEARNER):
         account = LearningAccount(email=email, full_name="متعلم أوبال", role=role)
@@ -99,10 +112,9 @@ class LearningPlatformIntegrationTests(TestCase):
         )
 
     def test_erp_manager_opens_platform_management_without_learning_account(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             username="erp-platform-manager",
             password="Manager-2026!secure",
-            is_staff=True,
         )
         self.client.force_login(manager)
 
@@ -110,7 +122,7 @@ class LearningPlatformIntegrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "learning_platform/manager_dashboard.html")
-        self.assertContains(response, "إدارة منصة أوبال التعليمية")
+        self.assertContains(response, "إدارة المنصة التعليمية")
         self.assertContains(response, "العودة إلى OPAL ERP")
         self.assertNotIn(LEARNING_SESSION_KEY, self.client.session)
         self.assertEqual(LearningAccount.objects.count(), 0)
@@ -123,6 +135,20 @@ class LearningPlatformIntegrationTests(TestCase):
 
         regular_user = User.objects.create_user("erp-regular", password="pass")
         self.client.force_login(regular_user)
+        response = self.client.get(reverse("learning_platform:manager_dashboard"))
+        self.assertEqual(response.status_code, 403)
+
+        staff_only = User.objects.create_user(
+            "erp-staff-only", password="pass", is_staff=True
+        )
+        self.client.force_login(staff_only)
+        response = self.client.get(reverse("learning_platform:manager_dashboard"))
+        self.assertEqual(response.status_code, 403)
+
+        principal_role = Role.objects.create(code="principal", name="مدير المدرسة")
+        principal = User.objects.create_user("school-principal", password="pass")
+        UserProfile.objects.create(user=principal, role=principal_role)
+        self.client.force_login(principal)
         response = self.client.get(reverse("learning_platform:manager_dashboard"))
         self.assertEqual(response.status_code, 403)
 
@@ -248,10 +274,9 @@ class LearningPlatformIntegrationTests(TestCase):
 
 
     def test_erp_manager_creates_teacher_with_independent_platform_login(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             username="content-manager",
             password="Manager-2026!secure",
-            is_staff=True,
         )
         erp_users_before = User.objects.count()
         students_before = Student.objects.count()
@@ -285,7 +310,7 @@ class LearningPlatformIntegrationTests(TestCase):
         self.assertEqual(self.client.session[LEARNING_SESSION_KEY], teacher.pk)
 
     def test_manager_account_toggle_is_post_only_and_blocks_login(self):
-        manager = User.objects.create_user("manager-toggle", password="Manager-2026!secure", is_staff=True)
+        manager = self.create_platform_manager("manager-toggle", "Manager-2026!secure")
         teacher = self.create_account(email="toggle@example.com", role=LearningAccount.Role.TEACHER)
         self.client.force_login(manager)
 
@@ -305,7 +330,7 @@ class LearningPlatformIntegrationTests(TestCase):
         self.assertContains(response, "البريد الإلكتروني أو كلمة المرور غير صحيحة")
 
     def test_manager_content_workflow_requires_published_lesson_before_course_publish(self):
-        manager = User.objects.create_user("content-owner", password="Manager-2026!secure", is_staff=True)
+        manager = self.create_platform_manager("content-owner", "Manager-2026!secure")
         teacher = self.create_account(email="course-teacher@example.com", role=LearningAccount.Role.TEACHER)
         self.client.force_login(manager)
 
@@ -372,10 +397,9 @@ class LearningPlatformIntegrationTests(TestCase):
         self.assertContains(detail_response, "مقدمة في المادة")
 
     def test_arabic_course_slug_renders_public_and_manager_surfaces(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             "arabic-slug-manager",
-            password="Manager-2026!secure",
-            is_staff=True,
+            "Manager-2026!secure",
         )
         teacher = self.create_account(
             email="arabic-slug-teacher@example.com",
@@ -429,10 +453,9 @@ class LearningPlatformIntegrationTests(TestCase):
 
 
     def test_manager_generates_and_cancels_subscription_cards(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             "subscription-manager",
-            password="Manager-2026!secure",
-            is_staff=True,
+            "Manager-2026!secure",
         )
         subject = LearningSubject.objects.create(name="الفيزياء", slug="الفيزياء")
         self.client.force_login(manager)
@@ -805,10 +828,9 @@ class LearningPlatformIntegrationTests(TestCase):
         )
 
     def test_manager_builds_quiz_then_publishes_it_after_questions_exist(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             "assessment-manager",
-            password="Manager-2026!secure",
-            is_staff=True,
+            "Manager-2026!secure",
         )
         teacher = self.create_account(
             email="assessment-builder@example.com",
@@ -950,10 +972,9 @@ class LearningPlatformIntegrationTests(TestCase):
 
     def test_manager_can_issue_one_time_temporary_password(self):
         account = self.create_account(email="temporary@example.com")
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             "recovery-manager",
-            password="Manager-2026!secure",
-            is_staff=True,
+            "Manager-2026!secure",
         )
         self.client.force_login(manager)
         response = self.client.post(
@@ -1074,10 +1095,9 @@ class LearningPlatformIntegrationTests(TestCase):
         )
 
     def test_manager_operational_report_and_csv_export(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             "report-manager",
-            password="Manager-2026!secure",
-            is_staff=True,
+            "Manager-2026!secure",
         )
         teacher = self.create_account(
             email="report-teacher@example.com",
@@ -1299,10 +1319,9 @@ class LearningPlatformIntegrationTests(TestCase):
         OPAL_LEARNING_AI_MODEL="governed-model",
     )
     def test_manager_ai_center_controls_governance_without_exposing_secret(self):
-        manager = User.objects.create_user(
+        manager = self.create_platform_manager(
             username="ai-governance-manager",
             password="Manager-2026!secure",
-            is_staff=True,
         )
         self.client.force_login(manager)
 
@@ -1504,10 +1523,9 @@ class LearningProductionReleaseTests(TestCase):
     def test_manager_readiness_and_payment_surfaces_require_erp_manager(self):
         response = self.client.get(reverse("learning_platform:manager_readiness_center"))
         self.assertEqual(response.status_code, 302)
-        manager = User.objects.create_user(
+        manager = create_platform_manager_user(
             username="production-manager",
             password="Manager-2026!secure",
-            is_staff=True,
         )
         self.client.force_login(manager)
         readiness = self.client.get(reverse("learning_platform:manager_readiness_center"))

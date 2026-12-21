@@ -36,7 +36,10 @@ class ProductionCloseoutContractTests(SimpleTestCase):
         self.assertIn('(root / "OPAL_VERSION.txt").read_text', command)
         self.assertNotIn('"version": "77"', command)
 
-    def test_closeout_documents_are_present(self):
-        # R9 is a historical closeout contract; retain the canonical checklist.
-        relative = "OPAL_PRODUCTION_ENVIRONMENT_CHECKLIST_R9_AR.md"
-        self.assertTrue((ROOT / relative).is_file(), relative)
+    def test_current_release_documents_are_present(self):
+        # Historical R9 checklist files are not part of the current R162 source-only package.
+        for relative in (
+            "OPAL_UPDATE_131_7_R162_RELEASE_NOTES_AR.md",
+            "INSTALL_OPAL_UPDATE_131_7_R162_SINGLE_STYLESHEET_LOCAL_UI_AR.md",
+        ):
+            self.assertTrue((ROOT / relative).is_file(), relative)

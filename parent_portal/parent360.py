@@ -10,7 +10,7 @@ try:
 except Exception:
     StudentIssuedDocument = None
 
-from admissions.financial_services import student_finance_snapshot
+from admissions.financial_services import student_current_year_finance_snapshot
 
 
 def _safe_percentage(value, total):
@@ -29,12 +29,38 @@ def build_parent360_context(family, students):
     students = list(students)
     student_ids = [student.pk for student in students]
 
-    attendance_summaries = build_student_attendance_summaries(students)
+    school = family.school if family.school_id else None
+    if school is not None:
+        attendance_summaries = build_student_attendance_summaries(
+            students,
+            school=school,
+        )
+    else:
+        attendance_summaries = {
+            student.pk: {
+                "counts": {"present": 0, "absent": 0, "departed": 0},
+                "total": 0,
+                "registered_days": 0,
+                "legacy_exception_days": 0,
+                "present_count": 0,
+                "absent_count": 0,
+                "departed_count": 0,
+                "exceptions_count": 0,
+                "rate": 0,
+            }
+            for student in students
+        }
     marks_allowed = guardian_feature_allowed(family, "marks")
-    marks_qs = StudentMark.objects.filter(student_id__in=student_ids).select_related(
-        "student", "exam", "exam__subject"
-    ) if marks_allowed else StudentMark.objects.none()
-    receipt_history = build_guardian_receipt_history(students)
+    marks_qs = StudentMark.objects.none()
+    if school is not None and marks_allowed:
+        marks_qs = StudentMark.objects.filter(
+            student_id__in=student_ids,
+            exam__academic_year__school=school,
+        ).select_related("student", "exam", "exam__subject")
+    receipt_history = (
+        build_guardian_receipt_history(students, school=school)
+        if school is not None else []
+    )
 
     children = []
     total_fees = Decimal("0")
@@ -46,7 +72,21 @@ def build_parent360_context(family, students):
     total_departed = 0
 
     for student in students:
-        finance = student_finance_snapshot(student)
+        finance = (
+            student_current_year_finance_snapshot(student, school=school)
+            if school is not None
+            else {
+                "total": Decimal("0.00"),
+                "paid": Decimal("0.00"),
+                "remaining": Decimal("0.00"),
+                "status": "unavailable",
+                "invoice_total": Decimal("0.00"),
+                "accounting_paid": Decimal("0.00"),
+                "registration": None,
+                "academic_year": None,
+                "data_available": False,
+            }
+        )
         fees = Decimal(finance["total"] or 0)
         paid = Decimal(finance["paid"] or 0)
         remaining = Decimal(finance["remaining"] or 0)
@@ -102,10 +142,11 @@ def build_parent360_context(family, students):
 
     documents_count = 0
     recent_documents = []
-    if StudentIssuedDocument is not None and student_ids:
-        documents_qs = StudentIssuedDocument.objects.filter(student_id__in=student_ids).select_related(
-            "student", "issued_document"
-        )
+    if StudentIssuedDocument is not None and student_ids and family.school_id:
+        documents_qs = StudentIssuedDocument.objects.filter(
+            student_id__in=student_ids,
+            issued_document__school_id=family.school_id,
+        ).select_related("student", "issued_document")
         documents_count = documents_qs.count()
         recent_documents = list(documents_qs.order_by("-created_at")[:8])
 

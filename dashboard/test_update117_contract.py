@@ -14,20 +14,21 @@ ENTERPRISE_VIEWS = ROOT / "enterprise_ops" / "views.py"
 
 
 class Update117CommunicationMergeContractTests(SimpleTestCase):
-    def test_three_interactive_cards_precede_daily_attendance_cards(self):
+    def test_dashboard_has_quick_navigation_and_satisfaction_features(self):
         source = DASHBOARD_TEMPLATE.read_text(encoding="utf-8")
-        action_position = source.index('class="opal-dashboard-action-grid opal-actions-fixed-row"')
-        daily_position = source.index('aria-label="غياب الطلبة والمعلمين اليوم"')
-        self.assertLess(action_position, daily_position)
-        self.assertIn("enterprise_ops:feedback_list", source[action_position:daily_position])
-        self.assertIn("enterprise_ops:broadcast_list", source[action_position:daily_position])
-        self.assertIn("announcements:list", source[action_position:daily_position])
-        self.assertIn("opal-action-badge", source[action_position:daily_position])
+        quick_position = source.index('class="opal-dashboard-quick-grid"')
+        feature_position = source.index('class="opal-dashboard-feature-grid"')
+        self.assertLess(quick_position, feature_position)
+        self.assertIn("opal_navigation_sections", source)
+        self.assertIn("enterprise_ops:feedback_list", source[feature_position:])
+        self.assertIn("top_teacher_evaluations", source[feature_position:])
+        self.assertIn("opal-dashboard-alert-list", source)
 
-    def test_requested_analytics_use_the_fixed_dashboard_contract(self):
+    def test_satisfaction_and_teacher_analytics_use_the_current_card_contract(self):
         source = DASHBOARD_TEMPLATE.read_text(encoding="utf-8")
-        self.assertIn('id="teacherEvaluationChart"', source)
-        self.assertIn('id="ratingDistributionChart"', source)
+        self.assertIn('class="opal-dashboard-feature feature-satisfaction"', source)
+        self.assertIn("data-opal-satisfaction-value", source)
+        self.assertIn('class="opal-dashboard-teacher-row"', source)
         self.assertNotIn('id="opal-teacher-rating-details"', source)
         self.assertNotIn('teacherEvaluationDetails.addEventListener("toggle"', source)
 
@@ -41,9 +42,9 @@ class Update117CommunicationMergeContractTests(SimpleTestCase):
 
     def test_standalone_center_is_removed_from_management_navigation(self):
         source = SIDEBAR_CATALOG.read_text(encoding="utf-8")
-        management_sidebar = source[source.index("SIDEBAR_SECTIONS ="):source.index("TEACHER:", source.index("SIDEBAR_SECTIONS ="))]
+        management_sidebar = source[source.index("SIDEBAR_SECTIONS =") : source.index("TEACHER:", source.index("SIDEBAR_SECTIONS ="))]
         self.assertNotIn('("communication-center", "documents")', management_sidebar)
-        communication_group = source[source.index('"key": "communication"'):source.index('"key": "documents"')]
+        communication_group = source[source.index('"key": "communication"') : source.index('"key": "documents"')]
         self.assertNotIn('"communication-center"', communication_group)
 
     def test_new_feedback_is_not_duplicated_in_manager_bell(self):
@@ -54,9 +55,8 @@ class Update117CommunicationMergeContractTests(SimpleTestCase):
         self.assertIn("visible_notifications_for_user(request.user)", context)
         self.assertNotIn('event_key=f"feedback:{item.pk}:manager:', views)
 
-    def test_action_cards_have_responsive_opal_styling(self):
+    def test_quick_navigation_has_responsive_opal_styling(self):
         source = EXECUTIVE_CSS.read_text(encoding="utf-8")
-        self.assertIn("OPAL Update 117 — merged communication actions", source)
-        self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", source)
-        self.assertIn(".opal-dashboard-action-card .opal-action-badge", source)
-        self.assertIn("@media(max-width:900px)", source)
+        self.assertIn(".opal-dashboard-quick-grid", source)
+        self.assertIn(".opal-quick-tile", source)
+        self.assertIn("@media (max-width: 900px)", source)

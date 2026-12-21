@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import UserProfile
 from academics.models import Enrollment, Grade, Section, Subject
 from core.models import AcademicYear, Branch, School
 from students.models import Student
@@ -45,6 +46,7 @@ class UnifiedExamWorkflowTests(TestCase):
             subject=self.subject,
         )
         self.manager = User.objects.create_superuser("exam_manager", "manager@example.test", "pass12345")
+        UserProfile.objects.create(user=self.manager, school=self.school)
         self.students = []
         for index in range(2):
             student = Student.objects.create(

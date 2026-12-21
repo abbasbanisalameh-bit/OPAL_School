@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Sum
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,12 +10,12 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from enterprise_ops.permissions import management_required
+from enterprise_ops.permissions import management_required, superuser_required
 from enterprise_ops.models import WorkflowRequest
 from enterprise_ops.services import audit, transition_workflow
-from students.models import Student
+from student_support.services import financial_support_access_scope, visible_students_for_scope
 
-from admissions.services import active_school, current_academic_year
+from admissions.services import current_academic_year
 
 
 from .forms import (
@@ -31,7 +31,6 @@ from .services import create_discount_workflow, decide_discount
 from .services.pdf import receipt_pdf
 from .previous_debt_services import (
     previous_debt_guardian_report,
-    resolve_current_year_for_student,
     student_previous_debt_snapshot,
 )
 from .workflow import (
@@ -42,10 +41,17 @@ from .workflow import (
 )
 
 
+def _finance_scope(request, *, schoolwide=False):
+    scope = financial_support_access_scope(request.user)
+    if schoolwide and not scope.is_schoolwide:
+        raise PermissionDenied("تتطلب هذه الشاشة نطاقًا ماليًا على مستوى المدرسة.")
+    return scope
+
+
 @login_required
 @management_required
 def finance_dashboard(request):
-    school = active_school()
+    school = _finance_scope(request, schoolwide=True).school
     context = collection_dashboard(school)
     combined_remaining = context.get("combined_remaining") or Decimal("0")
     previous_remaining = context.get("previous_remaining") or Decimal("0")
@@ -58,7 +64,7 @@ def finance_dashboard(request):
 @login_required
 @management_required
 def previous_debt_list(request):
-    school = active_school()
+    school = _finance_scope(request, schoolwide=True).school
     report = previous_debt_guardian_report(school=school)
     return render(request, "accounting/previous_debt_list.html", report)
 
@@ -78,6 +84,7 @@ def retired_receipts_screen(request, *args, **kwargs):
 @login_required
 @management_required
 def fee_category_list(request):
+    _finance_scope(request, schoolwide=True)
     form = FeeCategoryForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         category = form.save()
@@ -90,6 +97,7 @@ def fee_category_list(request):
 @login_required
 @management_required
 def fee_category_update(request, pk):
+    _finance_scope(request, schoolwide=True)
     category = get_object_or_404(FeeCategory, pk=pk)
     form = FeeCategoryForm(request.POST or None, instance=category)
     if request.method == "POST" and form.is_valid():
@@ -103,7 +111,9 @@ def fee_category_update(request, pk):
 @login_required
 @management_required
 def invoice_list(request):
-    school = active_school()
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    school = scope.school
     academic_year = current_academic_year(school)
     period = request.GET.get("period", "current")
     if academic_year is None and period == "current":
@@ -114,6 +124,8 @@ def invoice_list(request):
         overdue=request.GET.get("overdue") == "1",
         academic_year=academic_year,
         period=period,
+        school=school,
+        visible_students=visible_students,
     )
     return render(request, "accounting/invoice_list.html", context)
 
@@ -121,7 +133,13 @@ def invoice_list(request):
 @login_required
 @management_required
 def invoice_create(request):
-    form = StudentInvoiceForm(request.POST or None)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    form = StudentInvoiceForm(
+        request.POST or None,
+        scope=scope,
+        visible_students=visible_students,
+    )
     if form.is_valid():
         invoice = create_student_invoice(form=form, user=request.user)
         audit(request, "create", "accounting.StudentInvoice", invoice.pk, f"إصدار رسوم {invoice.invoice_number} للطالب {invoice.student.full_name}")
@@ -133,7 +151,13 @@ def invoice_create(request):
 @login_required
 @management_required
 def payment_create(request):
-    form = StudentPaymentForm(request.POST or None)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    form = StudentPaymentForm(
+        request.POST or None,
+        scope=scope,
+        visible_students=visible_students,
+    )
     if form.is_valid():
         try:
             payment, receipt = create_student_payment_with_receipt(form=form, user=request.user)
@@ -158,7 +182,14 @@ def payment_reverse(request, payment_id):
 @management_required
 @require_POST
 def payment_safe_delete(request, payment_id):
-    payment = get_object_or_404(StudentPayment.objects.select_related("invoice__academic_year", "invoice__student"), pk=payment_id)
+    scope = financial_support_access_scope(request.user)
+    payment = get_object_or_404(
+        StudentPayment.objects.filter(
+            invoice__student__in=visible_students_for_scope(scope),
+            invoice__academic_year__school=scope.school,
+        ).select_related("invoice__academic_year", "invoice__student"),
+        pk=payment_id,
+    )
     reason = request.POST.get("reason", "").strip()
     if payment.invoice.academic_year_id and FinancialYearClosure.objects.filter(source_year_id=payment.invoice.academic_year_id).exists():
         messages.error(request, "لا يمكن حذف إيصال داخل عام مغلق ماليًا.")
@@ -180,7 +211,7 @@ def payment_safe_delete(request, payment_id):
 @login_required
 @management_required
 def expense_list(request):
-    school = active_school()
+    school = _finance_scope(request, schoolwide=True).school
     form = ExpenseEntryForm(request.POST or None, request.FILES or None, prefix="expense")
     canteen_form = CanteenTransactionForm(request.POST or None, request.FILES or None, prefix="canteen")
     action = request.POST.get("action", "")
@@ -227,7 +258,8 @@ def expense_list(request):
 @management_required
 @require_POST
 def expense_safe_delete(request, pk):
-    item = get_object_or_404(ExpenseEntry, pk=pk, school=active_school(), is_deleted=False)
+    school = _finance_scope(request, schoolwide=True).school
+    item = get_object_or_404(ExpenseEntry, pk=pk, school=school, is_deleted=False)
     reason = request.POST.get("reason", "").strip()
     if not reason:
         messages.error(request, "اكتب سبب الحذف الآمن.")
@@ -246,7 +278,8 @@ def expense_safe_delete(request, pk):
 @management_required
 @require_POST
 def canteen_safe_delete(request, pk):
-    item = get_object_or_404(CanteenTransaction, pk=pk, school=active_school(), is_deleted=False)
+    school = _finance_scope(request, schoolwide=True).school
+    item = get_object_or_404(CanteenTransaction, pk=pk, school=school, is_deleted=False)
     reason = request.POST.get("reason", "").strip()
     if not reason:
         messages.error(request, "اكتب سبب الحذف الآمن.")
@@ -264,7 +297,7 @@ def canteen_safe_delete(request, pk):
 @login_required
 @management_required
 def monthly_report(request):
-    school = active_school()
+    school = _finance_scope(request, schoolwide=True).school
     try:
         period_end = normalize_period_end(request.GET.get("period_end"))
     except ValidationError as exc:
@@ -294,8 +327,7 @@ def monthly_report(request):
     return render(request, "accounting/monthly_report.html", context)
 
 
-@login_required
-@management_required
+@superuser_required
 def finance_consolidation_center(request):
     return render(request, "accounting/finance_consolidation_center.html", finance_consolidation_audit())
 
@@ -303,7 +335,7 @@ def finance_consolidation_center(request):
 @login_required
 @management_required
 def financial_year_close(request):
-    school = active_school()
+    school = _finance_scope(request, schoolwide=True).school
     form = FinancialYearClosureForm(request.POST or None, school=school)
     if request.method == "POST" and form.is_valid():
         try:
@@ -328,7 +360,15 @@ def financial_year_close(request):
 @management_required
 @require_POST
 def invoice_cancel(request, invoice_id):
-    invoice = get_object_or_404(StudentInvoice, pk=invoice_id)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    invoice = get_object_or_404(
+        StudentInvoice.objects.filter(
+            student__in=visible_students,
+            academic_year__school=scope.school,
+        ),
+        pk=invoice_id,
+    )
     reason = request.POST.get("reason", "").strip()
     if invoice.payments.filter(status="posted").exists():
         messages.error(request, "يجب حذف جميع الدفعات المرتبطة بأمان قبل إلغاء الرسوم.")
@@ -349,8 +389,13 @@ def invoice_cancel(request, invoice_id):
 @login_required
 @management_required
 def installment_list(request):
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
     items = list(
-        Installment.objects.select_related("invoice", "invoice__student")
+        Installment.objects.filter(
+            invoice__student__in=visible_students,
+            invoice__academic_year__school=scope.school,
+        ).select_related("invoice", "invoice__student")
         .prefetch_related("invoice__payments", "invoice__installments")
         .all()
     )
@@ -366,7 +411,13 @@ def installment_list(request):
 @login_required
 @management_required
 def installment_create(request):
-    form = InstallmentForm(request.POST or None)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    form = InstallmentForm(
+        request.POST or None,
+        scope=scope,
+        visible_students=visible_students,
+    )
     if form.is_valid():
         installment = form.save()
         total = installment.invoice.installments.exclude(status="cancelled").aggregate(total=Sum("amount"))["total"] or Decimal("0")
@@ -383,14 +434,25 @@ def installment_create(request):
 @login_required
 @management_required
 def discount_list(request):
-    items = DiscountRequest.objects.select_related("invoice", "invoice__student", "requested_by", "decided_by")
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    items = DiscountRequest.objects.filter(
+        invoice__student__in=visible_students,
+        invoice__academic_year__school=scope.school,
+    ).select_related("invoice", "invoice__student", "requested_by", "decided_by")
     return render(request, "accounting/discount_list.html", {"items": items})
 
 
 @login_required
 @management_required
 def discount_create(request):
-    form = DiscountRequestForm(request.POST or None)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    form = DiscountRequestForm(
+        request.POST or None,
+        scope=scope,
+        visible_students=visible_students,
+    )
     if form.is_valid():
         item = form.save(commit=False)
         item.requested_by = request.user
@@ -407,7 +469,15 @@ def discount_create(request):
 @management_required
 @require_POST
 def discount_decide(request, pk):
-    item = get_object_or_404(DiscountRequest, pk=pk)
+    scope = _finance_scope(request)
+    visible_students = visible_students_for_scope(scope)
+    item = get_object_or_404(
+        DiscountRequest.objects.filter(
+            invoice__student__in=visible_students,
+            invoice__academic_year__school=scope.school,
+        ),
+        pk=pk,
+    )
     approve = request.POST.get("decision") == "approve"
     note = request.POST.get("note", "").strip()
     workflow = WorkflowRequest.objects.filter(
@@ -429,12 +499,19 @@ def discount_decide(request, pk):
 @login_required
 @management_required
 def student_statement(request, student_id):
-    student = get_object_or_404(Student, pk=student_id)
-    academic_year = resolve_current_year_for_student(student)
-    context = build_student_statement_context(student, academic_year=academic_year)
+    scope = financial_support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
+    academic_year = current_academic_year(scope.school)
+    context = build_student_statement_context(
+        student,
+        academic_year=academic_year,
+        school=scope.school,
+    )
+    context["school"] = scope.school
     context["previous_debt"] = student_previous_debt_snapshot(
         student,
         academic_year=academic_year,
+        school=scope.school,
     )
     context["combined_remaining"] = context["remaining"] + context["previous_debt"]["total"]
     return render(
@@ -447,6 +524,13 @@ def student_statement(request, student_id):
 @login_required
 @management_required
 def receipt_print(request, receipt_id):
-    receipt = get_object_or_404(Receipt, pk=receipt_id)
+    scope = financial_support_access_scope(request.user)
+    receipt = get_object_or_404(
+        Receipt.objects.filter(
+            payment__invoice__student__in=visible_students_for_scope(scope),
+            payment__invoice__academic_year__school=scope.school,
+        ).select_related("payment", "payment__invoice", "payment__invoice__student"),
+        pk=receipt_id,
+    )
     audit(request, "print", "accounting.Receipt", receipt.pk, f"طباعة إيصال {receipt.receipt_number}")
     return FileResponse(receipt_pdf(receipt), as_attachment=False, filename=f"{receipt.receipt_number}.pdf")

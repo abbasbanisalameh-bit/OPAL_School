@@ -276,14 +276,14 @@ def revoke_api_token(token, *, ip_address=None):
 
 @transaction.atomic
 def issue_manager_api_token(user, *, device_name="", ip_address=None):
-    """Issue a short-lived mobile token for an existing OPAL ERP manager.
+    """Issue a short-lived token only for an active OPAL platform manager.
 
     No platform password or duplicate manager identity is created. Access is
-    re-evaluated on every authenticated request using OPAL's canonical role rule.
+    re-evaluated on every authenticated request using the canonical system-admin rule.
     """
-    from accounts.workflow import is_management_user
+    from accounts.workflow import is_platform_manager
 
-    if not is_management_user(user):
+    if not is_platform_manager(user):
         raise ValidationError("هذا الحساب لا يملك صلاحية إدارة منصة أوبال التعليمية.")
     raw_token = "olm_" + secrets.token_urlsafe(36)
     hours = int(getattr(settings, "OPAL_LEARNING_MANAGER_API_TOKEN_HOURS", 12))
@@ -324,9 +324,9 @@ def find_manager_api_token(raw_token):
     )
     if token is None or not constant_time_compare(token.token_hash, token_hash):
         return None
-    from accounts.workflow import is_management_user
+    from accounts.workflow import is_platform_manager
 
-    return token if is_management_user(token.user) else None
+    return token if is_platform_manager(token.user) else None
 
 
 @transaction.atomic

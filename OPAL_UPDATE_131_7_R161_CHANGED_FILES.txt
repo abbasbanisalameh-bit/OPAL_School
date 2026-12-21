@@ -1,0 +1,34 @@
+OPAL Update 131.7 R161 — Least-Privilege Learning Platform Administration
+
+The ZIP is a complete source snapshot, not a delta patch. It includes the full OPAL source tree and the following working-tree release changes (28 files, including this inventory):
+
+.gitignore
+OPAL_RELEASE_NAME.txt
+OPAL_UPDATE_MANIFEST.json
+INSTALL_OPAL_UPDATE_131_7_R161_LEARNING_PLATFORM_ADMIN_SCOPE_AR.md
+OPAL_UPDATE_131_7_R161_CHANGED_FILES.txt
+OPAL_UPDATE_131_7_R161_RELEASE_NOTES_AR.md
+accounts/test_workflow_contract.py
+accounts/workflow.py
+core/context_processors.py
+core/media_access.py
+core/test_media_access.py
+core/test_update131_7_r12_learning_platform_manager_gateway_contract.py
+core/test_update131_7_r14_learning_platform_content_management_contract.py
+core/test_update131_7_r157_unified_ui_contract.py
+core/test_update131_7_r159_unified_timetable_contract.py
+core/test_update131_7_r160_demo_reset_safety_contract.py
+core/test_update131_7_r35_2_manager_mobile_contract.py
+core/tests_navigation_consolidation.py
+core/update_engine_runtime.py
+core/workflow_catalog.py
+docs/LEARNING_MOBILE_API_V1_AR.md
+learning_platform/api.py
+learning_platform/models.py
+learning_platform/security_services.py
+learning_platform/test_update131_7_r35_2_manager_mobile.py
+learning_platform/tests.py
+learning_platform/views.py
+templates/core/system_settings.html
+
+The manifest declares `code_only: true`. The ZIP excludes database files, media/uploads, secrets and `.env`, virtual environments, Git metadata, collected/static runtime output, local backups, and generated Python/test caches.

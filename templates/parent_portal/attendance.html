@@ -3,9 +3,14 @@
 {% block page_title %}حضور الأبناء{% endblock %}
 {% block page_subtitle %}ملخص الغياب والمغادرة للسنة الدراسية الحالية مع التفاصيل عند فتح اسم الابن.{% endblock %}
 {% block content %}
-<section class="opal-card mb-4"><h3 class="mb-1">السنة الحالية{% if current_year %} — {{ current_year.name }}{% endif %}</h3><p class="text-secondary mb-0">لا توجد تصفية حسب الابن أو التاريخ؛ تظهر جميع الأبناء مباشرة.</p></section>
+<section class="opal-card mb-4"><h3 class="mb-1">السنة الحالية{% if current_year %} — {{ current_year.name }}{% endif %}</h3><p class="text-secondary mb-0">{% if selected_student %}عرض حضور {{ selected_student.full_name }}{% if selected_date %} بتاريخ {{ selected_date|date:"Y-m-d" }}{% endif %}.{% else %}تظهر سجلات الحضور لجميع الأبناء المرتبطين بهذا الحساب.{% endif %}</p></section>
+<form method="get" class="opal-card mb-4 row g-3 align-items-end">
+  <div class="col-md-5"><label class="form-label" for="attendance-student">الابن</label><select class="form-select" id="attendance-student" name="student"><option value="">كل الأبناء المرتبطين بالحساب</option>{% for student in students %}<option value="{{ student.pk }}" {% if selected_student.pk == student.pk %}selected{% endif %}>{{ student.full_name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label" for="attendance-date">التاريخ (اختياري)</label><input class="form-control" type="date" id="attendance-date" name="date" value="{{ selected_date|date:'Y-m-d' }}"></div>
+  <div class="col-md-3 d-flex gap-2"><button class="btn btn-primary flex-grow-1" type="submit">تطبيق التصفية</button>{% if selected_student or selected_date %}<a class="btn btn-outline-secondary" href="{% url 'parent_portal:attendance' %}">مسح</a>{% endif %}</div>
+</form>
 {% for child in children %}
-<details class="opal-card mb-3 opal-parent-child-accordion">
+<details class="opal-card mb-3 opal-parent-child-accordion" {% if selected_student %}open{% endif %}>
   <summary><span><strong>{{ child.student.full_name }}</strong><small>{{ child.student.class_display }}</small></span><span class="d-flex gap-2"><span class="badge bg-danger">غياب {{ child.absent_count }}</span><span class="badge bg-info text-dark">مغادرات {{ child.departed_count }}</span></span></summary>
   <div class="opal-table-scroll mt-3"><table class="opal-table" data-opal-instant-table="on"><thead><tr><th>الحالة</th><th>التاريخ</th><th>وقت المغادرة</th><th>التفاصيل</th></tr></thead><tbody>{% for row in child.records %}<tr><td>{{ row.get_status_display }}</td><td>{{ row.date }}</td><td>{% if row.departure_time %}{{ row.departure_time|time:'H:i' }}{% else %}—{% endif %}</td><td>{{ row.notes|default:row.excuse_reason|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4" class="text-center">لا توجد حالات غياب أو مغادرة.</td></tr>{% endfor %}</tbody></table></div>
 </details>

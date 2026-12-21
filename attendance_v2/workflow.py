@@ -6,6 +6,7 @@
 
 from datetime import date as date_type, datetime, time
 
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Max, Q, Window
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -29,11 +30,20 @@ def parse_attendance_date(value, fallback=None):
         return fallback or timezone.localdate()
 
 
-def build_attendance_dashboard_context(*, target_date=None):
-    """بناء سياق لوحة الحضور اليومية من مصدر واحد."""
+def build_attendance_dashboard_context(*, scope, target_date=None):
+    """بناء سياق لوحة الحضور اليومية داخل مدرسة وفرع المستخدم."""
     selected_date = target_date or timezone.localdate()
-    sync_attendance_registers(notify_managers=False)
-    snapshot = build_school_attendance_period_snapshot(selected_date, selected_date)
+    sync_attendance_registers(
+        notify_managers=False,
+        school=scope.school,
+        branch=scope.branch,
+    )
+    snapshot = build_school_attendance_period_snapshot(
+        selected_date,
+        selected_date,
+        school=scope.school,
+        branch=scope.branch,
+    )
     day = snapshot["days"][selected_date]
     return {
         "today": selected_date,
@@ -53,12 +63,33 @@ def build_attendance_dashboard_context(*, target_date=None):
     }
 
 
-def build_attendance_report_context(*, params):
-    """تطبيق فلاتر تقرير الحضور الحالية وتجهيز سياق القالب."""
-    sync_attendance_registers()
+def build_attendance_report_context(*, params, scope):
+    """تطبيق فلاتر التقرير وتجهيز سياقها ضمن نطاق المدرسة والفرع."""
+    sync_attendance_registers(
+        school=scope.school,
+        branch=scope.branch,
+    )
     records = Attendance.objects.select_related(
         "student", "academic_year", "grade", "section", "section__grade", "recorded_by"
-    ).filter(status__in=["absent", "departed"])
+    ).filter(
+        status__in=["absent", "departed"],
+        academic_year__school=scope.school,
+    )
+    grades = Grade.objects.filter(school=scope.school, is_active=True)
+    sections = Section.objects.filter(
+        branch__school=scope.school,
+        academic_year__school=scope.school,
+        is_active=True,
+    )
+    registers = AttendanceRegister.objects.filter(
+        academic_year__school=scope.school,
+        section__branch__school=scope.school,
+    )
+    if scope.branch is not None:
+        records = records.filter(section__branch=scope.branch)
+        grades = grades.filter(sections__branch=scope.branch).distinct()
+        sections = sections.filter(branch=scope.branch)
+        registers = registers.filter(section__branch=scope.branch)
     date_from = params.get("date_from", "")
     date_to = params.get("date_to", "")
     status = params.get("status", "")
@@ -84,10 +115,10 @@ def build_attendance_report_context(*, params):
 
     return {
         "records": records[:1000],
-        "grades": Grade.objects.filter(is_active=True),
-        "sections": Section.objects.select_related("grade").filter(is_active=True),
+        "grades": grades,
+        "sections": sections.select_related("grade"),
         "statuses": Attendance.STATUS,
-        "registers": AttendanceRegister.objects.select_related(
+        "registers": registers.select_related(
             "section", "section__grade", "reviewed_by", "reopened_by"
         ).order_by("-date")[:300],
         "filters": {
@@ -101,9 +132,14 @@ def build_attendance_report_context(*, params):
     }
 
 
-def update_attendance_lock(*, request, selected_date, section_id=None, action="lock"):
-    """قفل أو فتح سجلات الحضور مع حماية الأعوام الدراسية المغلقة."""
-    queryset = Attendance.objects.filter(date=selected_date)
+def update_attendance_lock(*, request, selected_date, scope, section_id=None, action="lock"):
+    """قفل أو فتح سجلات الحضور ضمن نطاق المدرسة/الفرع المختار."""
+    queryset = Attendance.objects.filter(
+        date=selected_date,
+        academic_year__school=scope.school,
+    )
+    if scope.branch is not None:
+        queryset = queryset.filter(section__branch=scope.branch)
     if section_id:
         queryset = queryset.filter(section_id=section_id)
 
@@ -123,9 +159,14 @@ def update_attendance_lock(*, request, selected_date, section_id=None, action="l
     return {"count": count, "skipped_closed": skipped_closed, "is_locked": should_lock}
 
 
-def build_attendance_edit_state(*, request, pk):
-    """تحميل سجل الحضور ونموذج التعديل مع حالة السماح بالتعديل."""
-    record = get_object_or_404(Attendance, pk=pk)
+def build_attendance_edit_state(*, request, pk, scope):
+    """تحميل سجل الحضور ونموذج التعديل ضمن نطاق المدرسة والفرع."""
+    records = Attendance.objects.filter(
+        academic_year__school=scope.school,
+    )
+    if scope.branch is not None:
+        records = records.filter(section__branch=scope.branch)
+    record = get_object_or_404(records, pk=pk)
     if record.academic_year_id and record.academic_year.is_closed:
         return {"record": record, "blocked_reason": "closed_year", "form": None}
     if record.is_locked and not request.user.is_superuser:
@@ -172,17 +213,20 @@ def _attendance_day_end_times(school_ids):
     return {row["school_id"]: row["end_time"] for row in rows}
 
 
-def sync_attendance_registers(*, notify_managers=True):
-    """قفل سجلات المعلمين بعد الدوام وتنبيه الإدارة بالسجلات التي تنتظر الإغلاق النهائي."""
+def sync_attendance_registers(*, notify_managers=True, school=None, branch=None):
+    """قفل سجلات نطاق المدرسة بعد الدوام وإشعار إدارتها فقط."""
     from enterprise_ops.services import notify_management_batch
     from .models import Attendance, AttendanceRegister
 
     now = timezone.localtime()
-    open_registers = list(
-        AttendanceRegister.objects.select_related(
-            "academic_year__school", "section__grade", "grade"
-        ).filter(is_teacher_locked=False, is_admin_closed=False, date__lte=now.date())
-    )
+    open_registers_qs = AttendanceRegister.objects.select_related(
+        "academic_year__school", "section__grade", "section__branch", "grade"
+    ).filter(is_teacher_locked=False, is_admin_closed=False, date__lte=now.date())
+    if school is not None:
+        open_registers_qs = open_registers_qs.filter(academic_year__school=school)
+    if branch is not None:
+        open_registers_qs = open_registers_qs.filter(section__branch=branch)
+    open_registers = list(open_registers_qs)
     dismissal_times = _attendance_day_end_times(
         {register.academic_year.school_id for register in open_registers}
     )
@@ -211,16 +255,24 @@ def sync_attendance_registers(*, notify_managers=True):
     else:
         locked_ids = []
 
-    pending = AttendanceRegister.objects.select_related("section", "grade").filter(
-        is_teacher_locked=True, is_admin_closed=False
-    )
+    pending = AttendanceRegister.objects.select_related(
+        "academic_year__school", "section", "section__grade", "section__branch", "grade"
+    ).filter(is_teacher_locked=True, is_admin_closed=False)
+    if school is not None:
+        pending = pending.filter(academic_year__school=school)
+    if branch is not None:
+        pending = pending.filter(section__branch=branch)
     if notify_managers:
         pending_rows = list(
-            pending.select_related("section__grade")
-            .annotate(pending_total=Window(expression=Count("pk")))[:100]
+            pending.annotate(pending_total=Window(expression=Count("pk")))[:100]
         )
-        notify_management_batch([
-            {
+        notifications_by_scope = {}
+        for register in pending_rows:
+            notification_scope = (
+                register.academic_year.school_id,
+                register.section.branch_id,
+            )
+            notifications_by_scope.setdefault(notification_scope, []).append({
                 "title": "سجل غياب ينتظر الإغلاق",
                 "message": (
                     f"سجل {register.section} بتاريخ {register.date} "
@@ -229,19 +281,32 @@ def sync_attendance_registers(*, notify_managers=True):
                 "level": "warning",
                 "link": f"/attendance/report/?register={register.pk}",
                 "event_key": f"attendance-register-pending:{register.pk}",
-            }
-            for register in pending_rows
-        ])
+            })
+        for (school_id, branch_id), items in notifications_by_scope.items():
+            notify_management_batch(
+                items,
+                school=school_id,
+                branch=branch_id,
+            )
         pending_count = pending_rows[0].pending_total if pending_rows else 0
     else:
         pending_count = pending.count()
     return {"auto_locked": len(locked_ids), "pending_review": pending_count}
 
 
-def update_register_state(*, request, register, action, reason=""):
-    """إغلاق إداري أو إعادة فتح سجل مع تسجيل التدقيق."""
+def update_register_state(*, request, register, scope, action, reason=""):
+    """إغلاق أو إعادة فتح سجل الحضور في نطاق المدرسة/الفرع المصرح."""
     from .models import Attendance, AttendanceRegister
 
+    if register.academic_year.school_id != scope.school.pk or (
+        scope.branch is not None and register.section.branch_id != scope.branch.pk
+    ):
+        raise PermissionDenied("سجل الحضور خارج نطاق المدرسة أو الفرع المصرح.")
+    attendance_rows = Attendance.objects.filter(
+        section=register.section,
+        academic_year=register.academic_year,
+        date=register.date,
+    )
     now = timezone.now()
     if action == "close":
         register.is_teacher_locked = True
@@ -253,9 +318,7 @@ def update_register_state(*, request, register, action, reason=""):
             "is_teacher_locked", "teacher_locked_at", "is_admin_closed",
             "admin_closed_at", "reviewed_by", "updated_at",
         ])
-        Attendance.objects.filter(section=register.section, date=register.date).update(
-            is_locked=True, updated_by=request.user
-        )
+        attendance_rows.update(is_locked=True, updated_by=request.user)
         action_label = "إغلاق إداري نهائي"
     elif action == "reopen":
         if not reason.strip():
@@ -270,9 +333,7 @@ def update_register_state(*, request, register, action, reason=""):
             "is_teacher_locked", "teacher_locked_at", "is_admin_closed",
             "admin_closed_at", "reopened_by", "reopen_reason", "updated_at",
         ])
-        Attendance.objects.filter(section=register.section, date=register.date).update(
-            is_locked=False, updated_by=request.user
-        )
+        attendance_rows.update(is_locked=False, updated_by=request.user)
         action_label = "إعادة فتح"
     else:
         raise ValueError("إجراء غير صالح.")

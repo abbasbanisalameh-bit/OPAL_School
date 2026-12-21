@@ -1,6 +1,7 @@
 from pathlib import Path
-import json
 import unittest
+
+from core.release_contract_assertions import assert_forward_compatible_release_identity
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -11,10 +12,8 @@ def source(path):
 
 
 class Update1317R146StudentParentUIContract(unittest.TestCase):
-    def test_manifest_revision_is_146(self):
-        manifest = json.loads(source("OPAL_UPDATE_MANIFEST.json"))
-        self.assertEqual(manifest["package_revision"], 146)
-        self.assertEqual(manifest["baseline"], "OPAL Update 131.7 R145 - Global Table Horizontal Scroll Authority")
+    def test_manifest_revision_is_forward_compatible_with_r146(self):
+        assert_forward_compatible_release_identity(self, source, min_revision=146)
 
     def test_marks_matrix_contracts_exist(self):
         student = source("templates/students/student_360.html")

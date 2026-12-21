@@ -1,9 +1,9 @@
 {% extends "base/base.html" %}
+{% load static %}
 {% block title %}التتبع المباشر للمواصلات{% endblock %}
 {% block page_title %}التتبع المباشر{% endblock %}
 {% block page_subtitle %}جميع الرحلات النشطة في المدرسة في شاشة واحدة{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <div class="container-fluid py-4" dir="rtl">
   <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
@@ -46,7 +46,7 @@
   </div>
 </div>
 {{ tracking_payload|json_script:"transport-tracking-data" }}
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{% static 'vendor/leaflet/leaflet.js' %}?v=1.9.4-r162"></script>
 <script>
 (function () {
   const initial = JSON.parse(document.getElementById("transport-tracking-data").textContent || "[]");

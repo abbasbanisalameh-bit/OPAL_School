@@ -16,12 +16,12 @@ class Student360MobileContainmentContractTests(unittest.TestCase):
 
     def test_wide_content_scrolls_inside_the_active_tab(self):
         css = source("static/css/opal_theme_system.css")
-        self.assertIn("OPAL Update 131.7 R3 — Student 360 mobile width containment", css)
+        compact = "".join(css.split())
         self.assertIn(".opal-student-360 .opal-student-360-tab-content", css)
-        self.assertIn("min-width:0", css)
-        self.assertIn("max-width:100%", css)
-        self.assertIn("overflow-x:auto!important", css)
-        self.assertIn("contain:inline-size", css)
+        self.assertIn("min-width:0", compact)
+        self.assertIn("max-width:100%", compact)
+        self.assertIn("overflow-x:auto!important", compact)
+        self.assertIn("contain:inline-size", compact)
 
     def test_entity_stylesheet_cache_token_is_bumped(self):
         base = source("templates/base/base.html")

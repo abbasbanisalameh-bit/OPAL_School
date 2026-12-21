@@ -18,8 +18,9 @@ class Update1316SubjectUiContractTests(SimpleTestCase):
 
     def test_subject_colour_validation(self):
         self.assertEqual(subject_colour("#12abEF"), "#12ABEF")
-        self.assertEqual(subject_colour("bad"), "#64748B")
         self.assertEqual(subject_colour("#fff"), "#FFFFFF")
+        self.assertEqual(subject_colour("url(javascript:alert(1))"), "#64748B")
+        self.assertEqual(subject_colour("computer"), "#334155")
 
     def test_compact_role_gateways_are_deployed(self):
         css = self.source("static/css/opal_theme_system.css")
@@ -37,7 +38,10 @@ class Update1316SubjectUiContractTests(SimpleTestCase):
         ):
             source = self.source(relative)
             self.assertIn("opal-subject", source, relative)
-            self.assertIn("subject_style", source, relative)
+            self.assertTrue(
+                "subject_style" in source or "subject_colour" in source,
+                relative,
+            )
 
 
     def test_manager_dashboard_compact_coverage_is_deployed(self):
@@ -46,8 +50,9 @@ class Update1316SubjectUiContractTests(SimpleTestCase):
         base = self.source("templates/base/base.html")
         self.assertIn("opal-reference-dashboard", template)
         self.assertIn("opal-dashboard-kpi-grid", template)
-        self.assertIn("OPAL R113 — reference dashboard visual system", css)
-        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))", css)
+        compact_css = "".join(css.split())
+        self.assertIn(".opal-dashboard-kpi-grid", css)
+        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))!important", compact_css)
         self.assertIn("css/opal_theme_system.css", base)
 
     def test_system_audit_passes(self):

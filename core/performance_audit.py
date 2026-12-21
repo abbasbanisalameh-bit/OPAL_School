@@ -71,7 +71,7 @@ DEFAULT_PERFORMANCE_ROUTES: tuple[dict[str, object], ...] = (
     },
     {
         "key": "academic_dashboard",
-        "route": "academics:dashboard",
+        "route": "academics:academic_structure",
         "label": "الشؤون الأكاديمية",
         "query_budget": 70,
         "response_budget_ms": 3000,

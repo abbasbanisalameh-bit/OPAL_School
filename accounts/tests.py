@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import Role, UserProfile
 from core.models import School
 from teachers.models import Teacher
 
@@ -19,6 +20,11 @@ class ProfileAndImpersonationTests(TestCase):
             password="TeacherPass123!",
         )
         school = School.objects.create(name="OPAL Test")
+        manager_role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        UserProfile.objects.create(user=self.admin, school=school, role=manager_role)
         self.teacher = Teacher.objects.create(
             user=self.teacher_user,
             employee_number="T-001",

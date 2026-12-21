@@ -41,7 +41,7 @@ class R32InPageLessonVideoPlayerContractTests(unittest.TestCase):
     def test_responsive_player_styles_exist(self):
         css = self.source("static/css/opal_theme_system.css")
         self.assertIn(".learning-video-browser", css)
-        self.assertIn("aspect-ratio:16/9", css)
+        self.assertRegex(css, r"aspect-ratio\s*:\s*16\s*/\s*9")
         self.assertIn(".learning-video-browser-screen iframe", css)
 
 

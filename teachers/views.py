@@ -632,6 +632,7 @@ def portal_homework(request, assignment_pk):
                 enrollment.student,
                 "واجب جديد",
                 f"تم نشر واجب {item.title} للطالب {enrollment.student.full_name}، والتسليم بتاريخ {item.due_date}.",
+                school=assignment.academic_year.school,
                 event_key=f"homework:{item.pk}:student:{enrollment.student_id}",
                 link=f"{reverse('parent_portal:homework')}?student={enrollment.student_id}&subject={assignment.subject_id}",
             )

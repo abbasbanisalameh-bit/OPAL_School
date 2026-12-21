@@ -7,7 +7,7 @@
 <title>إيصال {{ fee_payment.receipt_number }} | OPAL ERP</title>
 
 
-<link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r159-unified-timetable-workspace">
+<link rel="stylesheet" href="{% static 'css/opal_theme_system.css' %}?v=opal-131.7-r162-single-stylesheet-local-assets">
 </head>
 <body class="opal-standalone-opal_school_templates_admissions_fee_payment_receipt_html">
 <div class="screen-toolbar">
@@ -18,12 +18,7 @@
 {% for copy_title in receipt_copies %}
 <section class="receipt-copy {{ receipt_density }}">
   <div class="copy-badge">{{ copy_title }}</div>
-  <header class="receipt-head">
-    {% if fee_payment.school.logo %}<img class="receipt-logo" src="{{ fee_payment.school.logo.url }}" alt="شعار المدرسة">{% endif %}
-    <h1>{{ fee_payment.school.official_name|default:fee_payment.school.name }}</h1>
-    <small>OPAL ERP — School Management System</small>
-  </header>
-  <div class="gold-line"></div>
+  {% include "includes/opal_receipt_brand.html" with school=fee_payment.school %}
   <h2 class="receipt-title">{% if previous_debt_receipt.is_previous_debt %}إيصال دفعة من متبقيات الرسوم السابقة{% elif fee_payment.payment_period == 'current' %}إيصال دفعة رسوم السنة الحالية{% else %}إيصال دفعة رسوم دراسية{% endif %}</h2>
   <div class="receipt-info">
     <div><strong>رقم الإيصال:</strong> {{ fee_payment.receipt_number }}</div>

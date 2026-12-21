@@ -108,7 +108,7 @@ class LiveOperationsRepairTests(TestCase):
         self.assertEqual(status["busy_teachers"], 1)
         self.assertEqual(status["busy_rows"][0]["teacher"], self.teacher)
         self.assertIn(self.free_teacher, status["free_teachers"])
-        self.assertIn("الرياضيات", status["grade_rows"][0]["states"][0]["label"])
+        self.assertIn("الرياضيات", status["grade_rows"][0]["sections"][0]["label"])
 
     def test_substitute_is_busy_instead_of_unavailable_original(self):
         TeacherAbsence.objects.create(
@@ -143,7 +143,7 @@ class LiveOperationsRepairTests(TestCase):
         )
         event.sections.add(self.section)
         status = management_live_status(self.school, self.aware(8, 20))
-        self.assertEqual(status["grade_rows"][0]["states"][0]["label"], "الاستراحة الأولى")
+        self.assertEqual(status["grade_rows"][0]["sections"][0]["label"], "الاستراحة الأولى")
         self.assertEqual(status["busy_teachers"], 0)
         self.assertEqual(status["busy_rows"], [])
 
@@ -207,4 +207,4 @@ class LiveOperationsRepairTests(TestCase):
         self.assertEqual(status["state"], "finished")
         self.assertEqual(status["busy_teachers"], 0)
         self.assertEqual(status["free_teachers_count"], 0)
-        self.assertEqual(status["grade_rows"][0]["states"][0]["label"], "خارج وقت الدوام")
+        self.assertEqual(status["grade_rows"][0]["sections"][0]["label"], "خارج وقت الدوام")

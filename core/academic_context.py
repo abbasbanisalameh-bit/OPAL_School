@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -18,7 +19,9 @@ class AcademicContext:
     semester_changed: bool = False
 
 
-def resolve_academic_context(*, school: School | None = None, reference_date=None, persist=True):
+def resolve_academic_context(
+    *, school: School | None = None, reference_date=None, persist=True, preferred_year: AcademicYear | None = None
+):
     """Resolve the year and semester without asking users for known context.
 
     A semester is active only inside its official boundaries. Mid-year and
@@ -26,34 +29,54 @@ def resolve_academic_context(*, school: School | None = None, reference_date=Non
     not leak into an adjacent term.
     """
     reference_date = reference_date or timezone.localdate()
-    years = AcademicYear.objects.filter(is_closed=False)
-    if school is not None:
-        years = years.filter(school=school)
+    if preferred_year is not None:
+        if preferred_year.is_closed:
+            raise ValidationError("لا يمكن اختيار عام دراسي مغلق.")
+        if school is not None and preferred_year.school_id != school.pk:
+            raise ValidationError("العام الدراسي المحدد لا يتبع المدرسة المطلوبة.")
+        year = preferred_year
+        dated = (
+            preferred_year
+            if preferred_year.start_date <= reference_date <= preferred_year.end_date
+            else None
+        )
+        if persist:
+            with transaction.atomic():
+                AcademicYear.objects.select_for_update().filter(
+                    school=preferred_year.school,
+                    is_current=True,
+                ).exclude(pk=preferred_year.pk).update(is_current=False)
+                AcademicYear.objects.filter(pk=preferred_year.pk, is_closed=False).update(is_current=True)
+            year.is_current = True
+    else:
+        years = AcademicYear.objects.filter(is_closed=False)
+        if school is not None:
+            years = years.filter(school=school)
 
-    year_candidates = list(
-        years.filter(
-            Q(is_current=True)
-            | Q(start_date__lte=reference_date, end_date__gte=reference_date)
-        ).order_by("-start_date")
-    )
-    current = next((item for item in year_candidates if item.is_current), None)
-    dated = next(
-        (
-            item
-            for item in year_candidates
-            if item.start_date <= reference_date <= item.end_date
-        ),
-        None,
-    )
-    year = dated or current
-    if year is None:
-        return AcademicContext(None, None, reference_date)
+        year_candidates = list(
+            years.filter(
+                Q(is_current=True)
+                | Q(start_date__lte=reference_date, end_date__gte=reference_date)
+            ).order_by("-start_date")
+        )
+        current = next((item for item in year_candidates if item.is_current), None)
+        dated = next(
+            (
+                item
+                for item in year_candidates
+                if item.start_date <= reference_date <= item.end_date
+            ),
+            None,
+        )
+        year = dated or current
+        if year is None:
+            return AcademicContext(None, None, reference_date)
 
-    if persist and dated is not None and (current is None or current.pk != dated.pk):
-        with transaction.atomic():
-            AcademicYear.objects.select_for_update().filter(school=dated.school, is_current=True).update(is_current=False)
-            AcademicYear.objects.filter(pk=dated.pk, is_closed=False).update(is_current=True)
-        year.is_current = True
+        if persist and dated is not None and (current is None or current.pk != dated.pk):
+            with transaction.atomic():
+                AcademicYear.objects.select_for_update().filter(school=dated.school, is_current=True).update(is_current=False)
+                AcademicYear.objects.filter(pk=dated.pk, is_closed=False).update(is_current=True)
+            year.is_current = True
 
     semester_candidates = list(
         year.semesters.filter(

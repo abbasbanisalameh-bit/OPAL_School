@@ -99,6 +99,7 @@ urlpatterns = [
     path("teacher/ai-tools/", views.teacher_ai_workspace, name="teacher_ai_workspace"),
     path("teacher/ai-drafts/<int:pk>/status/", views.teacher_ai_draft_status, name="teacher_ai_draft_status"),
     path("notifications/", views.notification_list, name="notification_list"),
+    path("security/", views.security_activity, name="security_activity"),
     path("notifications/read-all/", views.notification_read_all, name="notification_read_all"),
     path("notifications/<int:pk>/open/", views.notification_open, name="notification_open"),
     path("teacher/courses/new/", views.teacher_course_create, name="teacher_course_create"),

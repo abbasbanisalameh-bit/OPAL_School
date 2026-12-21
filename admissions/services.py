@@ -1,6 +1,7 @@
 
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
+from django.core.exceptions import ValidationError
 from django.db import transaction, models
 from django.utils import timezone
 from core.identifiers import normalize_identifier
@@ -91,26 +92,32 @@ def transport_fee_amount(route, transport_type):
     return money(0)
 
 
-def sibling_discount_already_used(sibling_student):
+def sibling_discount_already_used(sibling_student, *, school=None):
     if not sibling_student:
         return False
-    return StudentRegistration.objects.filter(discount_type="sibling").filter(models.Q(sibling_student=sibling_student) | models.Q(student=sibling_student)).exists()
+    registrations = StudentRegistration.objects.filter(discount_type="sibling")
+    if school is not None:
+        registrations = registrations.filter(school=school)
+    return registrations.filter(
+        models.Q(sibling_student=sibling_student) | models.Q(student=sibling_student)
+    ).exists()
 
 
 
-def find_existing_siblings(*, phone="", father_name="", family_name="", mother_name="", guardian_name="", guardian_identity_type="national", guardian_identity_number="", national_id="", exclude_student_id=None):
-    """Return siblings linked through the single canonical Family record.
+def find_existing_siblings(*, school=None, phone="", father_name="", family_name="", mother_name="", guardian_name="", guardian_identity_type="national", guardian_identity_number="", national_id="", exclude_student_id=None):
+    """Return active siblings linked to the guardian's family in one school.
 
-    The guardian national/personal identifier is the authoritative family key.
-    We deliberately do not infer siblings from matching names or phone numbers,
-    because that can connect unrelated students.
+    Guardian identity is authoritative, but it is only unique within a school.
+    A missing school deliberately produces no match rather than falling back to
+    whichever active school happens to be first in database ordering.
     """
 
     identity = normalize_identifier(guardian_identity_number)
-    if not identity:
+    if not identity or school is None:
         return Student.objects.none()
 
     qs = Student.objects.filter(
+        family_links__family__school=school,
         family_links__family__identity_number=identity,
         family_links__is_active=True,
         is_active=True,
@@ -120,21 +127,24 @@ def find_existing_siblings(*, phone="", father_name="", family_name="", mother_n
     return qs
 
 
-def sibling_discount_used_registration(siblings):
+def sibling_discount_used_registration(siblings, *, school=None):
     if not siblings:
         return None
     sibling_ids = list(siblings.values_list("id", flat=True))
+    registrations = StudentRegistration.objects.filter(discount_type="sibling")
+    if school is not None:
+        registrations = registrations.filter(school=school)
     return (
-        StudentRegistration.objects
-        .filter(discount_type="sibling")
+        registrations
         .filter(models.Q(student_id__in=sibling_ids) | models.Q(sibling_student_id__in=sibling_ids))
         .select_related("student", "sibling_student")
         .first()
     )
 
 
-def resolve_sibling_discount_for_form(data, settings):
+def resolve_sibling_discount_for_form(data, settings, *, school=None):
     siblings = find_existing_siblings(
+        school=school,
         phone=data.get("phone") or "",
         father_name=data.get("father_name") or "",
         family_name=data.get("family_name") or "",
@@ -149,7 +159,7 @@ def resolve_sibling_discount_for_form(data, settings):
         return "none", None, ""
 
     first_sibling = siblings.first()
-    used = sibling_discount_used_registration(siblings)
+    used = sibling_discount_used_registration(siblings, school=school)
 
     if settings.sibling_discount_once_per_family and used:
         used_student = used.student or used.sibling_student
@@ -158,8 +168,8 @@ def resolve_sibling_discount_for_form(data, settings):
 
     return "sibling", first_sibling, f"تم التعرف على أخ مسجل: {first_sibling.full_name}. تم تفعيل خصم الإخوة تلقائيًا."
 
-def discount_amount(tuition_fee, discount_type, settings=None, admin_discount_value=0, sibling_student=None):
-    settings = settings or get_registration_settings()
+def discount_amount(tuition_fee, discount_type, settings=None, admin_discount_value=0, sibling_student=None, school=None):
+    settings = settings or get_registration_settings(school)
     tuition_fee = money(tuition_fee)
     percent = Decimal("0")
     if discount_type == "quran_100" and settings.enable_quran_discount:
@@ -173,7 +183,10 @@ def discount_amount(tuition_fee, discount_type, settings=None, admin_discount_va
     elif discount_type == "cash" and settings.enable_cash_discount:
         percent = settings.cash_discount_percent
     elif discount_type == "sibling" and settings.enable_sibling_discount:
-        if settings.sibling_discount_once_per_family and sibling_discount_already_used(sibling_student):
+        if settings.sibling_discount_once_per_family and sibling_discount_already_used(
+            sibling_student,
+            school=school,
+        ):
             percent = Decimal("0")
         else:
             percent = settings.sibling_discount_percent
@@ -188,7 +201,14 @@ def calculate_registration_totals(*, grade, transport_route=None, transport_type
     settings = get_registration_settings(school)
     tuition = grade_fee_amount(grade, school, academic_year)
     transport = transport_fee_amount(transport_route, transport_type)
-    discount = discount_amount(tuition, discount_type, settings, admin_discount_value, sibling_student)
+    discount = discount_amount(
+        tuition,
+        discount_type,
+        settings,
+        admin_discount_value,
+        sibling_student,
+        school=school,
+    )
     net_total = money(tuition + transport - discount)
     default_first_payment = money(
         net_total * Decimal(settings.first_payment_percent or 0) / Decimal("100")
@@ -215,16 +235,21 @@ def compose_full_name(first_name, father_name="", grandfather_name="", family_na
     return " ".join([p.strip() for p in [first_name, father_name, grandfather_name, family_name] if p and p.strip()])
 
 
-def _registration_context(form, user, data):
-    """Resolve the shared school/year/name/settings context once per registration."""
+def _registration_school(form, user, data):
     selected_grade = data.get("grade")
     profile = getattr(user, "profile", None) if user else None
-    school = (
+    return (
         getattr(form, "school", None)
         or getattr(selected_grade, "school", None)
         or getattr(profile, "school", None)
         or active_school()
     )
+
+
+def _registration_context(form, user, data, *, school=None):
+    """Resolve the shared school/year/name/settings context once per registration."""
+    profile = getattr(user, "profile", None) if user else None
+    school = school or _registration_school(form, user, data)
     academic_year = getattr(form, "academic_year", None) or current_academic_year(school)
     full_name = compose_full_name(
         data.get("first_name"),
@@ -241,15 +266,30 @@ def _registration_context(form, user, data):
     }
 
 
-def _resolve_registration_discount(data, settings):
+def _resolve_registration_discount(data, settings, *, school=None):
     selected_discount_type = data.get("discount_type")
     selected_sibling_student = data.get("sibling_student")
     sibling_message = ""
+    if selected_sibling_student and (
+        school is None
+        or not Student.objects.filter(
+            pk=getattr(selected_sibling_student, "pk", selected_sibling_student),
+            is_active=True,
+            family_links__family__school=school,
+            family_links__family__identity_number=normalize_identifier(
+                data.get("guardian_identity_number") or ""
+            ),
+            family_links__is_active=True,
+        ).exists()
+    ):
+        selected_sibling_student = None
 
     # لا نطبق خصم الإخوة فوق خصم آخر، لكن إذا لم يختر المستخدم خصمًا نفعله تلقائيًا عند وجود أخ مؤهل.
     if selected_discount_type in (None, "", "none", "sibling"):
         selected_discount_type, selected_sibling_student, sibling_message = resolve_sibling_discount_for_form(
-            data, settings
+            data,
+            settings,
+            school=school,
         )
     return selected_discount_type, selected_sibling_student, sibling_message
 
@@ -510,14 +550,19 @@ def create_student_registration(form, user=None):
     """Orchestrate the existing admission workflow through explicit internal steps."""
     data = form.cleaned_data
     operation_token = data.get("registration_token")
+    school = _registration_school(form, user, data)
     if operation_token:
         existing = StudentRegistration.objects.filter(operation_token=operation_token).first()
         if existing:
+            if existing.school_id != school.pk:
+                raise ValidationError("معرف العملية مستخدم في مدرسة أخرى.")
             return existing
 
-    context = _registration_context(form, user, data)
+    context = _registration_context(form, user, data, school=school)
     selected_discount_type, selected_sibling_student, sibling_message = _resolve_registration_discount(
-        data, context["settings"]
+        data,
+        context["settings"],
+        school=context["school"],
     )
     totals = calculate_registration_totals(
         grade=data.get("grade"),

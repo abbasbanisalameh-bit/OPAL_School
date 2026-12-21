@@ -20,7 +20,7 @@ class R352ManagerMobileContractTests(SimpleTestCase):
         self.assertIn("ManagerAccessPage", self.mobile_source)
 
     def test_manager_login_uses_erp_school_login_not_second_password(self):
-        self.assertIn("is_management_user(user)", self.api_source)
+        self.assertIn("is_platform_manager(user)", self.api_source)
         self.assertIn("issue_manager_api_token", self.api_source)
         self.assertIn('"mode": "manager"', self.api_source)
         self.assertIn('"role": "manager"', self.api_source)
@@ -29,7 +29,7 @@ class R352ManagerMobileContractTests(SimpleTestCase):
         self.assertIn('raw_token = "olm_"', self.security_source)
         self.assertIn('_opaque_hash("manager-api-token", raw_token)', self.security_source)
         self.assertIn("OPAL_LEARNING_MANAGER_API_TOKEN_HOURS", self.security_source)
-        self.assertIn("is_management_user(token.user)", self.security_source)
+        self.assertIn("is_platform_manager(token.user)", self.security_source)
 
     def test_manager_mobile_uses_existing_secure_card_generator(self):
         self.assertIn("LearningSubscriptionBatchForm", self.api_source)

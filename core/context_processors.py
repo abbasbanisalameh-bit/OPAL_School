@@ -58,12 +58,14 @@ def opal_operations(request):
             "opal_operation_groups": [],
             "opal_current_operation": None,
             "opal_is_management": False,
+            "opal_is_platform_manager": False,
             "opal_navigation_sections": [],
             "opal_module_subnav": None,
             "opal_profile_url": "",
         }
 
     from enterprise_ops.permissions import is_management
+    from accounts.workflow import is_platform_manager
     from django.urls import reverse
 
     from .workflow_catalog import (
@@ -92,6 +94,7 @@ def opal_operations(request):
         "opal_operation_groups": group_operations(entry_operations),
         "opal_current_operation": current,
         "opal_is_management": is_management(request.user),
+        "opal_is_platform_manager": is_platform_manager(request.user),
         "opal_information_gateways": gateways_for_user(request.user),
         "opal_current_gateway": current_gateway,
         "opal_navigation_sections": navigation_sections_for_user(

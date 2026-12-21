@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from django.test import SimpleTestCase
 
@@ -15,5 +16,8 @@ class Update66TopbarContractTests(SimpleTestCase):
         root = Path(__file__).resolve().parents[1]
         base = (root / "templates" / "base" / "base.html").read_text(encoding="utf-8")
         css = (root / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")
+        manifest = json.loads((root / "OPAL_UPDATE_MANIFEST.json").read_text(encoding="utf-8"))
         self.assertRegex(base, r"opal_theme_system\.css' %\}\?v=[^\"\s]+")
-        self.assertIn("OPAL Update 66", css)
+        self.assertIn(f"r{manifest['package_revision']}-", base)
+        self.assertIn(".opal-topbar-shell", css)
+        self.assertIn(".opal-topbar-announcement", css)

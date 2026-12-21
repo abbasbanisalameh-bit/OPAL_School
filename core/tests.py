@@ -7,7 +7,16 @@ from django.urls import reverse
 from django.contrib.auth.models import User
 from django.db import models
 
+from accounts.models import Role, UserProfile
 from .models import AcademicYear, Branch, School, Semester
+
+
+def assign_schoolwide_profile(user, school):
+    role, _ = Role.objects.get_or_create(
+        code="school_owner",
+        defaults={"name": "مالك المدرسة", "is_active": True},
+    )
+    return UserProfile.objects.create(user=user, school=school, role=role)
 
 
 class AcademicPeriodValidationTest(TestCase):
@@ -68,6 +77,7 @@ class SiteOnlyDataEntryTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("manager", password="x", is_staff=True)
         self.school = School.objects.create(name="مدرسة الموقع", is_active=True)
+        assign_schoolwide_profile(self.user, self.school)
         self.client.force_login(self.user)
 
     def test_django_admin_route_is_not_an_operational_data_entry_route(self):
@@ -90,6 +100,7 @@ class SystemDataCenterTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_superuser("data_owner", "owner@example.test", "x")
         self.school = School.objects.create(name="مدرسة المختبر", is_active=True)
+        assign_schoolwide_profile(self.user, self.school)
 
     def test_superuser_sees_production_launch_preparation_entry(self):
         self.client.force_login(self.user)
@@ -269,7 +280,8 @@ class SystemDataCenterTests(TestCase):
 class SystemDataCenterActionTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_superuser("data_action_owner", "actions@example.test", "x")
-        School.objects.create(name="مدرسة إجراءات البيانات", is_active=True)
+        self.school = School.objects.create(name="مدرسة إجراءات البيانات", is_active=True)
+        assign_schoolwide_profile(self.user, self.school)
         self.client.force_login(self.user)
 
     @override_settings(OPAL_ENABLE_DEMO_DATA_RESET=True)

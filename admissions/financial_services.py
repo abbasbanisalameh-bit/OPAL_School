@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import DecimalField, ExpressionWrapper, F, Sum, Value
+from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -36,11 +36,13 @@ def generate_fee_payment_receipt_number():
     return next_finance_sequence(f"fee_payment_receipt_{year}", f"PAY-{year}-", 6)
 
 
-def _latest_registration(student):
-    """Return the latest registration record without assuming an active-year flag."""
+def _latest_registration(student, *, school=None):
+    """Return the latest registration inside an optional school tenant."""
+    registrations = student.registrations.all()
+    if school is not None:
+        registrations = registrations.filter(school=school)
     return (
-        student.registrations
-        .select_related("academic_year", "invoice", "payment")
+        registrations.select_related("academic_year", "invoice", "payment")
         .order_by("-created_at", "-pk")
         .first()
     )
@@ -84,7 +86,10 @@ def student_finance_snapshot(student, *, academic_year=None):
 
     invoice_total = sum((invoice.net_amount for invoice in invoices), Decimal("0.00"))
     accounting_paid = payments.aggregate(total=models.Sum("amount"))["total"] or Decimal("0.00")
-    registration = _latest_registration(student)
+    registration = _latest_registration(
+        student,
+        school=academic_year.school if academic_year is not None else None,
+    )
     total = money(invoice_total)
     paid = money(min(accounting_paid, total)) if total > 0 else Decimal("0.00")
     remaining = money(max(total - paid, Decimal("0.00")))
@@ -176,38 +181,56 @@ def students_finance_snapshots(students, *, academic_year=None):
     return snapshots
 
 
-def student_current_year_finance_snapshot(student, *, academic_year=None):
+def student_current_year_finance_snapshot(student, *, academic_year=None, school=None):
+    if school is not None and academic_year is not None and academic_year.school_id != school.pk:
+        academic_year = None
     if academic_year is None:
-        from accounting.previous_debt_services import resolve_current_year_for_student
+        if school is not None:
+            academic_year = current_academic_year(school)
+        else:
+            from accounting.previous_debt_services import resolve_current_year_for_student
 
-        academic_year = resolve_current_year_for_student(student)
+            academic_year = resolve_current_year_for_student(student)
     if academic_year is None:
-        return _empty_finance_snapshot(registration=_latest_registration(student))
+        return _empty_finance_snapshot(
+            registration=_latest_registration(student, school=school)
+        )
     return student_finance_snapshot(student, academic_year=academic_year)
 
 
-def students_current_year_finance_snapshots(students, *, academic_year=None):
+def students_current_year_finance_snapshots(students, *, academic_year=None, school=None):
     students = list(students)
-    if academic_year is None and students:
+    if school is not None and academic_year is not None and academic_year.school_id != school.pk:
+        academic_year = None
+    if academic_year is None and school is not None:
+        academic_year = current_academic_year(school)
+    elif academic_year is None and students:
         from accounting.previous_debt_services import resolve_current_year_for_student
 
         academic_year = resolve_current_year_for_student(students[0])
     if academic_year is None:
         return {
-            student.pk: _empty_finance_snapshot(registration=None)
+            student.pk: _empty_finance_snapshot(
+                registration=_latest_registration(student, school=school)
+            )
             for student in students
         }
     return students_finance_snapshots(students, academic_year=academic_year)
 
 
-def student_separated_finance_snapshot(student, *, academic_year=None):
+def student_separated_finance_snapshot(student, *, academic_year=None, school=None):
     """Return current-year fees and accumulated previous balances separately."""
-    current = student_current_year_finance_snapshot(student, academic_year=academic_year)
+    current = student_current_year_finance_snapshot(
+        student,
+        academic_year=academic_year,
+        school=school,
+    )
     from accounting.previous_debt_services import student_previous_debt_snapshot
 
     previous = student_previous_debt_snapshot(
         student,
         academic_year=current["academic_year"],
+        school=school,
     )
     combined_remaining = money(current["remaining"] + previous["total"])
     return {
@@ -234,6 +257,35 @@ def student_payment_status(student):
     return student_finance_snapshot(student)["status"]
 
 
+def fee_payments_for_student_scope(student_ids, *, include_deleted=False, school=None):
+    """Return receipts only when their owner and every allocation are in scope."""
+    allocations = FeePaymentAllocation.objects.all()
+    out_of_scope_payment_ids = allocations.exclude(
+        student_id__in=student_ids
+    ).values_list("fee_payment_id", flat=True)
+    payments = FeePayment.objects.filter(
+        main_student_id__in=student_ids,
+        allocations__student_id__in=student_ids,
+    ).exclude(pk__in=out_of_scope_payment_ids)
+    if school is not None:
+        foreign_invoice_payment_ids = allocations.filter(
+            invoice__academic_year__isnull=False
+        ).exclude(
+            invoice__academic_year__school=school
+        ).values_list("fee_payment_id", flat=True)
+        mismatched_student_payment_ids = allocations.filter(
+            invoice__isnull=False
+        ).exclude(
+            invoice__student_id=F("student_id")
+        ).values_list("fee_payment_id", flat=True)
+        payments = payments.filter(school=school).exclude(
+            pk__in=foreign_invoice_payment_ids
+        ).exclude(pk__in=mismatched_student_payment_ids)
+    if not include_deleted:
+        payments = payments.filter(is_deleted=False)
+    return payments.distinct()
+
+
 def find_sibling_students(student):
     """Return children of the one canonical Family record only.
 
@@ -247,9 +299,10 @@ def find_sibling_students(student):
     return Student.objects.filter(pk__in=linked_ids, is_active=True).order_by("full_name")
 
 
-def search_students(query):
+def search_students(query, *, students=None):
     query = (query or "").strip()
-    qs = Student.objects.filter(is_active=True).order_by("full_name")
+    qs = students if students is not None else Student.objects.all()
+    qs = qs.filter(is_active=True).order_by("full_name")
     if not query:
         return qs.none()
     return qs.filter(
@@ -297,11 +350,12 @@ def distribute_amount(rows, amount):
     return data, money(left)
 
 
-def allocate_equally_to_unpaid_siblings(students, amount, *, academic_year=None):
+def allocate_equally_to_unpaid_siblings(students, amount, *, academic_year=None, school=None):
     students = list(students)
     snapshots = students_current_year_finance_snapshots(
         students,
         academic_year=academic_year,
+        school=school,
     )
     rows = []
     for student in students:
@@ -316,18 +370,70 @@ def allocate_equally_to_unpaid_siblings(students, amount, *, academic_year=None)
 
 
 
-def build_family_payment_preview(main_student, amount, *, academic_year=None):
+def _sibling_students_for_payment_scope(main_student, *, school, visible_students=None):
+    """Resolve siblings only when the whole family payment is in scope."""
+    school_students = Student.objects.filter(
+        Q(invoices__academic_year__school=school)
+        | Q(enrollments__academic_year__school=school, enrollments__status="active")
+        | Q(registrations__school=school)
+    ).distinct()
+    if not school_students.filter(pk=main_student.pk).exists():
+        raise ValidationError("الطالب لا يتبع المدرسة المحددة للدفعة.")
+
+    family_links = main_student.family_links.filter(is_active=True).select_related("family")
+    for family_link in family_links:
+        family = family_link.family
+        if family.school_id is not None and family.school_id != school.pk:
+            raise ValidationError("ملف الأسرة لا يتبع المدرسة المحددة للدفعة.")
+        children = family.children.filter(is_active=True)
+        if children.exclude(student_id__in=school_students).exists():
+            raise ValidationError("لا يمكن تسجيل دفعة لأسرة تضم طلابًا خارج المدرسة المحددة.")
+        if visible_students is not None and children.exclude(
+            student__in=visible_students
+        ).exists():
+            raise ValidationError("لا يمكن تسجيل دفعة لأسرة تضم طلابًا خارج نطاق الصلاحية.")
+
+    family_students = find_sibling_students(main_student)
+    if visible_students is not None:
+        school_students = school_students.filter(pk__in=visible_students)
+    return list(
+        family_students.filter(pk__in=school_students)
+        .distinct()
+        .order_by("full_name", "pk")
+    )
+
+
+def build_family_payment_preview(
+    main_student,
+    amount,
+    *,
+    academic_year=None,
+    school=None,
+    visible_students=None,
+):
     """Preview automatic allocation against current-year fees only."""
     amount = money(amount)
+    if school is not None and academic_year is not None and academic_year.school_id != school.pk:
+        academic_year = None
     if academic_year is None:
-        academic_year = student_current_year_finance_snapshot(main_student)["academic_year"]
+        academic_year = student_current_year_finance_snapshot(
+            main_student,
+            school=school,
+        )["academic_year"]
     if academic_year is None:
         raise ValidationError("لا يوجد عام دراسي حالي لتسجيل دفعة الرسوم.")
-    siblings = list(find_sibling_students(main_student))
+    if school is None:
+        school = academic_year.school
+    siblings = _sibling_students_for_payment_scope(
+        main_student,
+        school=school,
+        visible_students=visible_students,
+    )
     rows, unused_amount = allocate_equally_to_unpaid_siblings(
         siblings,
         amount,
         academic_year=academic_year,
+        school=school,
     )
     due_before = money(sum((row["remaining"] for row in rows), Decimal("0.00")))
     allocated_total = money(sum((row["allocated"] for row in rows), Decimal("0.00")))
@@ -434,25 +540,60 @@ def apply_student_payment(
 
 
 @transaction.atomic
-def create_siblings_fee_payment(*, main_student, amount, user, payment_method, operation_token, notes=""):
+def create_siblings_fee_payment(
+    *,
+    main_student,
+    amount,
+    user,
+    payment_method,
+    operation_token,
+    notes="",
+    school=None,
+    visible_students=None,
+):
     amount = money(amount)
     if amount <= 0:
         raise ValidationError("يجب أن يكون مبلغ الدفعة أكبر من صفر.")
     if payment_method not in {"cash", "card", "bank_transfer", "online", "cheque"}:
         raise ValidationError("اختر طريقة دفع صحيحة.")
+
+    if school is None:
+        raise ValidationError("يجب تحديد المدرسة قبل تسجيل دفعة الرسوم.")
     existing = FeePayment.objects.filter(operation_token=operation_token).first()
     if existing:
+        if existing.school_id != school.pk:
+            raise ValidationError("معرف العملية مستخدم في مدرسة أخرى.")
+        if (
+            existing.main_student_id != main_student.pk
+            or existing.payment_period != "current"
+            or existing.total_amount != amount
+            or existing.payment_method != payment_method
+        ):
+            raise ValidationError("معرف العملية مستخدم لدفعة أخرى أو ببيانات مختلفة.")
+        _sibling_students_for_payment_scope(
+            main_student,
+            school=school,
+            visible_students=visible_students,
+        )
         return existing
 
-    school = active_school()
     academic_year = current_academic_year(school)
     if academic_year is None:
         raise ValidationError("لا يوجد عام دراسي حالي لتسجيل دفعة الرسوم.")
-    siblings = list(find_sibling_students(main_student).select_for_update())
+    siblings = _sibling_students_for_payment_scope(
+        main_student,
+        school=school,
+        visible_students=visible_students,
+    )
+    siblings = list(
+        Student.objects.select_for_update().filter(pk__in=[student.pk for student in siblings])
+        .order_by("full_name", "pk")
+    )
     allocations_data, unused_amount = allocate_equally_to_unpaid_siblings(
         siblings,
         amount,
         academic_year=academic_year,
+        school=school,
     )
     due_before = money(sum((row["remaining"] for row in allocations_data), Decimal("0.00")))
 

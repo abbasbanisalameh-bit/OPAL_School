@@ -144,6 +144,53 @@ class R29SchoolLearningBridgeTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(LearningStudentProfile.objects.filter(student=self.other_student).count(), 0)
 
+    def test_parent_cannot_open_a_cross_school_family_linked_student(self):
+        external_school = School.objects.create(name="مدرسة R29 خارجية", is_active=True)
+        external_branch = Branch.objects.create(school=external_school, name="فرع خارجي")
+        external_year = AcademicYear.objects.create(
+            school=external_school,
+            name="2026/2027 خارجي",
+            start_date=date(2026, 9, 1),
+            midyear_break_start=date(2027, 1, 16),
+            midyear_break_end=date(2027, 1, 31),
+            end_date=date(2027, 6, 30),
+            is_current=True,
+        )
+        external_grade = Grade.objects.create(school=external_school, name="صف خارجي", order=1)
+        external_section = Section.objects.create(
+            academic_year=external_year,
+            branch=external_branch,
+            grade=external_grade,
+            name="أ",
+            capacity=30,
+        )
+        external_student = Student.objects.create(
+            student_number="R29-EXTERNAL-1",
+            full_name="طالب مدرسة خارجية",
+            grade=external_grade.name,
+            is_active=True,
+        )
+        Enrollment.objects.create(
+            student=external_student,
+            academic_year=external_year,
+            grade=external_grade,
+            section=external_section,
+            status="active",
+        )
+        FamilyStudent.objects.create(family=self.family, student=external_student)
+        LearningAccessSettings.objects.create(
+            school=external_school,
+            parent_default_enabled=True,
+            teacher_sso_enabled=True,
+        )
+
+        self.client.force_login(self.parent_user)
+        response = self.client.get(
+            reverse("learning_platform:erp_parent_student_entry", args=[external_student.pk])
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(LearningStudentProfile.objects.filter(student=external_student).exists())
+
     def test_school_managed_learner_sees_only_grade_section_courses_and_card_unlocks_content(self):
         self.access.parent_default_enabled = True
         self.access.save(update_fields=["parent_default_enabled", "updated_at"])

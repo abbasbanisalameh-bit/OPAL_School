@@ -12,7 +12,11 @@ def is_parent_user(user):
         return False
     if user.is_superuser or user.is_staff:
         return False
-    return Family.objects.filter(user=user).exists()
+    return Family.objects.filter(
+        user=user,
+        is_active=True,
+        merged_into__isnull=True,
+    ).exists()
 
 
 def parent_required(view_func):

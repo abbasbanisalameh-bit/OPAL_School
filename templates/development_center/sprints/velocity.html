@@ -1,4 +1,5 @@
 {% extends "base/base.html" %}
+{% load static %}
 
 {% block page_title %}مخطط سرعة الإنجاز{% endblock %}
 {% block page_subtitle %}قياس سرعة إنجاز الفريق عبر السبرنتات{% endblock %}
@@ -21,7 +22,7 @@
   <canvas id="velocityChart" height="120"></canvas>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}?v=opal-chart-r162"></script>
 <script>
 const labels = {{ labels|safe }};
 const completedمهمةs = {{ completed_tasks|safe }};

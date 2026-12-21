@@ -1,0 +1,6 @@
+<header class="receipt-head">
+  {% if school.logo %}<img class="receipt-logo" src="{{ school.logo.url }}" alt="شعار المدرسة">{% endif %}
+  <h1>{{ school.official_name|default:school.name|default:"OPAL INTERNATIONAL SCHOOL" }}</h1>
+  <small>OPAL ERP — School Management System</small>
+</header>
+<div class="gold-line" aria-hidden="true"></div>

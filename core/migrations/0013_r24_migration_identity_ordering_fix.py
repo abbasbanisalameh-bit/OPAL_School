@@ -6,6 +6,8 @@ from pathlib import Path
 from django.conf import settings
 from django.db import migrations
 
+from core.release_identity_migrations import manifest_is_newer
+
 
 MANIFEST = {'schema': 2, 'product': 'OPAL ERP', 'version': '131.7', 'version_name': 'OPAL Update 131.7 R24 - Migration Identity Ordering Fix', 'package_revision': 27, 'source_type': 'verified_update_package', 'created_at': '2026-08-06T01:15:00+03:00', 'baseline': 'OPAL Update 131.7 R23 - Release Identity Deployment Synchronization', 'notes': 'إصلاح ترتيب هجرات هوية الإصدار أثناء إنشاء قاعدة الاختبار أو تثبيت بيئة جديدة. يمنع ترحيل R21 القديم من تخفيض OPAL_UPDATE_MANIFEST.json عند وجود إصدار أحدث، ويضيف مُثبت هوية R24 بعد هجرة R21 صراحة. لا تغييرات على بيانات المنصة أو الحسابات أو الدورات أو الاشتراكات أو الصلاحيات.', 'code_only': True, 'excluded': ['database', 'media', 'virtual_environment', '.env', '.git', 'collected_static']}
 
@@ -15,10 +17,9 @@ def finalize_release_identity(apps, schema_editor):
     manifest_path = root / "OPAL_UPDATE_MANIFEST.json"
     try:
         current_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        existing_revision = int(current_manifest.get("package_revision") or 0)
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        existing_revision = 0
-    if existing_revision > MANIFEST["package_revision"]:
+    except (OSError, TypeError, json.JSONDecodeError):
+        current_manifest = {}
+    if manifest_is_newer(current_manifest, MANIFEST):
         return
     (root / "OPAL_VERSION.txt").write_text(MANIFEST["version"] + "\n", encoding="utf-8")
     (root / "OPAL_RELEASE_NAME.txt").write_text(MANIFEST["version_name"] + "\n", encoding="utf-8")

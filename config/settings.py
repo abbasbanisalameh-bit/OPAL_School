@@ -3,6 +3,7 @@ Django settings for Opal School Management System.
 """
 
 from pathlib import Path
+import sys
 
 from .app_registry import build_installed_apps
 from .deployment_security import build_production_security, build_proxy_ssl_header, get_secret_key
@@ -141,3 +142,9 @@ globals().update(build_learning_production_settings())
 
 # Production hardening is enabled automatically when OPAL_DEBUG=False.
 globals().update(build_production_security(debug=DEBUG))
+
+# Django's test client uses HTTP unless each request opts into HTTPS. Avoid
+# turning every unrelated view test into an SSL-redirect test; deployments keep
+# the production default, and dedicated security tests can override this value.
+if "test" in sys.argv:
+    SECURE_SSL_REDIRECT = env_bool("OPAL_TEST_SECURE_SSL_REDIRECT", False)

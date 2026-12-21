@@ -6,7 +6,7 @@
 <div class="opal-card">
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h3 class="mb-0">قائمة أولياء الأمور</h3>
-    <div><a href="{% url 'parent_portal:guardian_duplicates' %}" class="btn btn-outline-warning">فحص الملفات المكررة</a> <span class="badge bg-primary">{{ families|length }} ملف</span></div>
+    <div>{% if can_review_duplicates %}<a href="{% url 'parent_portal:guardian_duplicates' %}" class="btn btn-outline-warning">فحص الملفات المكررة</a>{% endif %} <span class="badge bg-primary">{{ families|length }} ملف</span></div>
   </div>
   <div class="table-responsive">
     <table class="table align-middle">
@@ -18,7 +18,7 @@
           <td>{{ family.phone|default:"-" }}</td>
           <td>{% if family.user %}{{ family.user.username }}{% else %}<span class="text-muted">لا يوجد حساب</span>{% endif %}</td>
           <td>
-            {% for link in family.children.all %}
+            {% for link in family.visible_children %}
               {% if link.is_active %}<span class="badge bg-light text-dark border me-1">{{ link.student.full_name }}</span>{% endif %}
             {% empty %}<span class="text-muted">لا يوجد أبناء مرتبطون</span>{% endfor %}
           </td>

@@ -1039,7 +1039,7 @@ class LearningAPIToken(models.Model):
 
 
 class LearningManagerAPIToken(models.Model):
-    """Short-lived mobile token bound directly to an OPAL ERP management user.
+    """Short-lived mobile token bound directly to an active OPAL platform manager.
 
     Management authentication deliberately remains rooted in Django/OPAL ERP rather
     than creating a second platform password. The token stores only an opaque hash.
@@ -1069,9 +1069,9 @@ class LearningManagerAPIToken(models.Model):
     def is_valid(self):
         if self.revoked_at is not None or self.expires_at <= timezone.now() or not self.user.is_active:
             return False
-        from accounts.workflow import is_management_user
+        from accounts.workflow import is_platform_manager
 
-        return is_management_user(self.user)
+        return is_platform_manager(self.user)
 
     def __str__(self):
         return f"{self.user.get_username()} — {self.device_name or self.token_prefix}"

@@ -6,6 +6,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import Role, UserProfile
 from academics.models import Enrollment, Grade, Section, Subject
 from admissions.models import GradeFee
 from core.models import AcademicYear, Branch, School
@@ -20,6 +21,11 @@ class CanonicalEntryRedirectTests(TestCase):
         self.client.force_login(self.user)
         self.school = School.objects.create(name="مدرسة المصادر", is_active=True)
         self.branch = Branch.objects.create(school=self.school, name="الرئيسي", is_main=True)
+        role, _ = Role.objects.get_or_create(
+            code="school_owner",
+            defaults={"name": "مالك المدرسة", "is_active": True},
+        )
+        UserProfile.objects.create(user=self.user, school=self.school, role=role)
         self.year = AcademicYear.objects.create(
             school=self.school,
             name="2026/2027",
@@ -44,6 +50,14 @@ class CanonicalEntryRedirectTests(TestCase):
             student_number="CAN-ST-1",
             full_name="طالب المصدر الموحد",
             grade=self.grade.name,
+            section=self.section.name,
+        )
+        Enrollment.objects.create(
+            student=self.student,
+            academic_year=self.year,
+            grade=self.grade,
+            section=self.section,
+            status="active",
         )
 
     def test_all_student_add_routes_redirect_to_direct_registration(self):
@@ -84,6 +98,12 @@ class CanonicalEntryRedirectTests(TestCase):
             f"{reverse('exams:exam_list')}#marks-review",
             fetch_redirect_response=False,
         )
+
+    def test_gradebook_targets_legacy_marks_and_results_fragments(self):
+        response = self.client.get(reverse("exams:exam_list"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="marks-review"')
+        self.assertContains(response, 'id="results-analysis"')
 
     def test_audit_command_is_read_only(self):
         before = (Student.objects.count(), Grade.objects.count(), Section.objects.count())

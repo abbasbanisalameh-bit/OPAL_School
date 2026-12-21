@@ -23,7 +23,7 @@
         <span id="sprint-progress-text">0%</span>
     </div>
     <div class="progress mb-3">
-        <div id="sprint-progress-bar" class="progress-bar opal-inline-r124-13"></div>
+        <div id="sprint-progress-bar" class="progress-bar opal-inline-r124-13" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-opal-progress="0%"></div>
     </div>
 
     <div class="row text-center mb-3">
@@ -243,7 +243,9 @@ document.addEventListener("DOMContentLoaded", function () {
         document.getElementById("count-done").textContent = done;
 
         document.getElementById("sprint-progress-text").textContent = percent + "%";
-        document.getElementById("sprint-progress-bar").style.width = percent + "%";
+        const progressBar = document.getElementById("sprint-progress-bar");
+        progressBar.setAttribute("data-opal-progress", percent + "%");
+        progressBar.setAttribute("aria-valuenow", String(percent));
     }
 
     const cards = document.querySelectorAll(".opal-task-card");

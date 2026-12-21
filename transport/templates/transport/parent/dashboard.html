@@ -1,9 +1,9 @@
 {% extends "base/base.html" %}
+{% load static %}
 {% block title %}مواصلات الأبناء{% endblock %}
 {% block page_title %}مواصلات الأبناء{% endblock %}
 {% block page_subtitle %}موقع الأبناء والجولة الحالية{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <div class="container-fluid py-4" dir="rtl">
   <div class="row g-4">
     <div class="col-xl-5">
@@ -57,7 +57,7 @@
   </div>
 </div>
 {% if active_trip %}
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{% static 'vendor/leaflet/leaflet.js' %}?v=1.9.4-r162"></script>
 <script>
 (function(){
  const map=L.map("parent-map").setView([32.556,35.85],11);

@@ -4,19 +4,28 @@ from django.shortcuts import render
 
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.shortcuts import get_object_or_404, render, redirect
+from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 from django.contrib import messages
 from django.conf import settings
 import logging
 
 logger = logging.getLogger(__name__)
-from .models import Branch, School
+from .models import Branch
 from .forms import BranchForm, SchoolSettingsForm
 from enterprise_ops.permissions import is_management, management_required
-from .request_scope import request_school
+from student_support.services import support_access_scope
 
 def can_manage_system(user):
     return is_management(user)
+
+
+def _schoolwide_system_scope(request):
+    scope = support_access_scope(request.user)
+    if not scope.is_schoolwide:
+        raise PermissionDenied("تتطلب إعدادات المدرسة صلاحية على مستوى المدرسة.")
+    return scope
+
 
 @login_required
 @user_passes_test(can_manage_system)
@@ -26,7 +35,8 @@ def system_settings(request):
     from admissions.models import TransportRoute
     from admissions.services import current_academic_year, get_registration_settings
 
-    school = request_school(request) or School.objects.create(name="مدرسة أوبال")
+    scope = _schoolwide_system_scope(request)
+    school = scope.school
     registration_settings = get_registration_settings(school)
     current_year = current_academic_year(school)
     from academics.models import Grade, Section, Subject
@@ -161,10 +171,7 @@ def system_settings(request):
 @login_required
 @user_passes_test(can_manage_system)
 def branch_list(request):
-    school = School.objects.filter(is_active=True).first() or School.objects.first()
-    if school is None:
-        messages.error(request, "أدخل بيانات المدرسة أولًا.")
-        return redirect("core:system_settings")
+    school = _schoolwide_system_scope(request).school
     form = BranchForm(request.POST or None, school=school)
     if request.method == "POST" and form.is_valid():
         branch = form.save(commit=False)
@@ -180,7 +187,8 @@ def branch_list(request):
 @login_required
 @user_passes_test(can_manage_system)
 def branch_update(request, pk):
-    branch = get_object_or_404(Branch, pk=pk)
+    scope = _schoolwide_system_scope(request)
+    branch = get_object_or_404(Branch, pk=pk, school=scope.school)
     form = BranchForm(request.POST or None, instance=branch, school=branch.school)
     if request.method == "POST" and form.is_valid():
         item = form.save(commit=False)

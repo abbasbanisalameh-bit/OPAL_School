@@ -1,8 +1,33 @@
 {% extends "base/base.html" %}
-{% block title %}كشف رسوم الطالب{% endblock %}
-{% block page_title %}كشف رسوم الطالب{% endblock %}
+{% block title %}كشف حساب الطالب · {{ student.full_name }}{% endblock %}
+{% block body_class %}opal-student-statement-page{% endblock %}
+{% block page_title %}كشف حساب الطالب{% endblock %}
+{% block page_subtitle %}بيان مالي للعام المحدد وسجل الدفعات المعتمدة{% endblock %}
 {% block content %}
-<div class="opal-card mb-4"><h3>{{ student.full_name }}</h3><div class="row g-3 mt-2"><div class="col-md"><div class="alert alert-info">رسوم {{ academic_year.name|default:"السنة الحالية" }}: {{ total_invoice }}</div></div><div class="col-md"><div class="alert alert-success">مدفوع السنة الحالية: {{ total_payment }}</div></div><div class="col-md"><div class="alert alert-warning">متبقي السنة الحالية: {{ remaining }}</div></div><div class="col-md"><div class="alert alert-danger">متبقيات السنوات السابقة: {{ previous_debt.total }}</div></div><div class="col-md"><div class="alert alert-secondary">الإجمالي المطلوب: {{ combined_remaining }}</div></div></div></div>
-<div class="opal-card mb-4"><h4>رسوم السنة الحالية فقط</h4><div class="table-responsive"><table class="opal-table"><thead><tr><th>الرقم</th><th>الرسوم</th><th>الصافي</th><th>المدفوع</th><th>المتبقي</th><th>الاستحقاق</th><th>الحالة</th></tr></thead><tbody>{% for i in invoices %}<tr><td>{{ i.invoice_number }}</td><td>{{ i.fee_category }}</td><td>{{ i.net_amount }}</td><td>{{ i.total_paid }}</td><td>{{ i.remaining }}</td><td>{{ i.due_date }}</td><td>{{ i.get_status_display }}</td></tr>{% empty %}<tr><td colspan="7">لا توجد رسوم للسنة الحالية.</td></tr>{% endfor %}</tbody></table></div></div>
-{% if previous_debt.has_debt %}<div class="opal-card"><div class="d-flex justify-content-between align-items-center gap-2"><div><h4>متبقيات السنوات السابقة</h4><p class="mb-0">{{ previous_debt.years_text }} — {{ previous_debt.total }} د.أ</p></div><a class="btn btn-danger" href="{% url 'admissions:previous_debt_payment' student.pk %}">دفع المتراكم السابق</a></div></div>{% endif %}
+<div class="opal-print-document opal-student-statement">
+  <div class="screen-toolbar no-print"><button type="button" onclick="window.print()"><i class="bi bi-printer-fill"></i> طباعة الكشف</button>{% if previous_debt.has_debt %}<a class="btn btn-outline-danger" href="{% url 'admissions:previous_debt_payment' student.pk %}">سداد المتبقيات السابقة</a>{% endif %}</div>
+  <section class="receipt-copy">
+    {% include "includes/opal_receipt_brand.html" with school=school %}
+    <div class="receipt-document-meta"><span>الطالب: {{ student.full_name }} · {{ student.student_number }}</span><span>العام الدراسي: {{ academic_year.name|default:"غير محدد" }}</span><span>تاريخ الطباعة: {% now "Y-m-d H:i" %}</span></div>
+    <h2 class="receipt-title">كشف رسوم الطالب</h2>
+    <div class="statement-stats">
+      <div><span>إجمالي الرسوم</span><strong>{{ total_invoice|floatformat:2 }} د.أ</strong></div>
+      <div><span>المدفوع</span><strong>{{ total_payment|floatformat:2 }} د.أ</strong></div>
+      <div><span>المتبقي</span><strong>{{ remaining|floatformat:2 }} د.أ</strong></div>
+      <div><span>متبقيات السنوات السابقة</span><strong>{{ previous_debt.total|floatformat:2 }} د.أ</strong></div>
+      <div><span>الإجمالي المطلوب</span><strong>{{ combined_remaining|floatformat:2 }} د.أ</strong></div>
+    </div>
+    <h3 class="receipt-section-title">الفواتير والاستحقاقات</h3>
+    <div class="table-responsive"><table class="allocations"><thead><tr><th>رقم الفاتورة</th><th>بند الرسوم</th><th>صافي الرسوم</th><th>المدفوع</th><th>المتبقي</th><th>الاستحقاق</th><th>الحالة</th></tr></thead><tbody>
+      {% for invoice in invoices %}<tr><td>{{ invoice.invoice_number }}</td><td>{{ invoice.fee_category }}</td><td>{{ invoice.net_amount|floatformat:2 }}</td><td>{{ invoice.total_paid|floatformat:2 }}</td><td>{{ invoice.remaining|floatformat:2 }}</td><td>{{ invoice.due_date|date:"Y-m-d"|default:"-" }}</td><td>{{ invoice.get_status_display }}</td></tr>{% empty %}<tr><td colspan="7">لا توجد فواتير في هذا النطاق.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if previous_debt.has_debt %}<div class="balance-box"><strong>متبقيات السنوات السابقة: {{ previous_debt.total|floatformat:2 }} د.أ</strong><br>{{ previous_debt.years_text }}</div>{% endif %}
+    <h3 class="receipt-section-title">الدفعات المعتمدة</h3>
+    <div class="table-responsive"><table class="allocations"><thead><tr><th>تاريخ الدفع</th><th>الفاتورة</th><th>طريقة الدفع</th><th>المرجع</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>
+      {% for payment in payments %}<tr><td>{{ payment.payment_date|date:"Y-m-d" }}</td><td>{{ payment.invoice.invoice_number }}</td><td>{{ payment.get_payment_method_display }}</td><td>{{ payment.reference|default:"-" }}</td><td>{{ payment.amount|floatformat:2 }} د.أ</td><td>{{ payment.get_status_display }}</td></tr>{% empty %}<tr><td colspan="6">لا توجد دفعات معتمدة.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <div class="signatures"><div><div class="sig-line"></div><strong>توقيع ولي الأمر</strong></div><div><div class="sig-line"></div><strong>توقيع المحاسب</strong></div><div><div class="sig-line"></div><strong>ختم المدرسة</strong></div></div>
+    <div class="receipt-footer">كشف رسمي صادر من OPAL ERP — يعتمد على الفواتير والدفعات المسجلة في النظام.</div>
+  </section>
+</div>
 {% endblock %}

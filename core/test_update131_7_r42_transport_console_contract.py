@@ -23,12 +23,14 @@ class Update1317R42ContractTests(SimpleTestCase):
         urls = (root / "core" / "urls.py").read_text(encoding="utf-8")
         template = (root / "templates" / "core" / "system_updates.html").read_text(encoding="utf-8")
         console = (root / "templates" / "core" / "system_console.html").read_text(encoding="utf-8")
+        css = (root / "static" / "css" / "opal_theme_system.css").read_text(encoding="utf-8")
         self.assertIn('name="system_console"', urls)
         self.assertIn('name="open_system_console"', urls)
         self.assertIn('name="run_system_console"', urls)
         self.assertIn("فتح كونسول", template)
         self.assertIn("console_id", console)
-        self.assertIn("user-select:text", console)
+        self.assertIn(".opal-console-output", css)
+        self.assertRegex(css, r"user-select\s*:\s*text\s*!important")
 
     def test_console_does_not_create_second_system_updates_entry(self):
         root = Path(__file__).resolve().parent.parent

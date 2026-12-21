@@ -13,7 +13,7 @@
       src="{% if opal_school and opal_school.dashboard_image %}{{ opal_school.dashboard_image.url }}{% else %}{% static 'dashboard/opal_school_hero_reference.webp' %}{% endif %}"
       alt="صورة مدرسة أوبال الدولية"
       class="opal-dashboard-hero-image"
-      style="object-position:{{ opal_school.dashboard_image_position|default:'50% 50%' }};"
+      data-opal-image-position="{{ opal_school.dashboard_image_position|default:'50% 50%' }}"
     >
     <a class="opal-dashboard-hero-edit" href="{% url 'core:system_settings' %}?section=school#school-settings" aria-label="تغيير وضبط صورة لوحة الرئيسية" title="تغيير وضبط الصورة">
       <i class="bi bi-pencil-fill" aria-hidden="true"></i>
@@ -43,7 +43,7 @@
       </a>
       <a class="opal-dashboard-kpi kpi-attendance" href="{% url 'dashboard:attendance_detail' %}">
         <span class="opal-kpi-icon"><i class="bi bi-calendar2-check-fill"></i></span>
-        <span class="opal-kpi-copy"><strong>نسبة الحضور</strong><b>{% if attendance_data_available %}{{ attendance_percent }}%{% else %}-{% endif %}</b><small>{% if attendance_data_available %}{{ present_today }} حاضر اليوم{% else %}لا توجد بيانات معتمدة{% endif %}</small></span>
+        <span class="opal-kpi-copy"><strong>نسبة الحضور</strong><b>{% if attendance_data_available %}{{ attendance_percent }}%{% else %}-{% endif %}</b><small>{% if attendance_data_available %}{{ present_today }} حاضر اليوم{% else %}لا يوجد سجل حضور معتمد{% endif %}</small></span>
       </a>
       <a class="opal-dashboard-kpi kpi-teachers" href="{% url 'teachers:dashboard' %}">
         <span class="opal-kpi-icon"><i class="bi bi-people-fill"></i></span>
@@ -69,7 +69,7 @@
 
   <section class="opal-dashboard-feature-grid" aria-label="مؤشرات الرضا وأفضل المعلمين">
     <article class="opal-dashboard-feature feature-satisfaction">
-      <header><h2>مؤشرات الرضا <i class="bi bi-star-fill"></i></h2><span>مؤشرات رقمية وبيانية للتقييمات الشهرية المعتمدة</span></header>
+      <header><h2>مؤشرات رضا المستخدمين <i class="bi bi-star-fill"></i></h2><span>مؤشرات رقمية وبيانية للتقييمات الشهرية المعتمدة</span></header>
       <div class="opal-satisfaction-grid">
         <a class="opal-satisfaction-card" href="{% url 'enterprise_ops:feedback_list' %}">
           <span class="opal-satisfaction-ring electronic" data-opal-satisfaction-value="{% if electronic_satisfaction_percent != None %}{{ electronic_satisfaction_percent }}{% else %}0{% endif %}%"><span>{% if electronic_satisfaction_percent != None %}{{ electronic_satisfaction_percent|floatformat:0 }}%{% else %}—{% endif %}</span></span>
@@ -100,9 +100,9 @@
     <article class="opal-dashboard-feature feature-alerts">
       <header><h2>ملاحظات وتنبيهات <i class="bi bi-bell-fill"></i></h2></header>
       <div class="opal-dashboard-alert-list">
-        <a href="{% url 'accounting:previous_debt_list' %}" class="alert-item alert-red"><i class="bi bi-check-circle-fill"></i><span>{% if previous_debt_total %}توجد متبقيات رسوم سابقة{% else %}لا توجد متبقيات رسوم سابقة مسجلة على الطلبة{% endif %}</span></a>
+        <a href="{% url 'accounting:previous_debt_list' %}" class="alert-item {% if previous_debt_total %}alert-red{% else %}alert-green{% endif %}"><i class="bi {% if previous_debt_total %}bi-exclamation-triangle-fill{% else %}bi-check-circle-fill{% endif %}"></i><span>{% if previous_debt_total %}توجد متبقيات رسوم سابقة{% else %}لا توجد متبقيات رسوم سابقة مسجلة على الطلبة{% endif %}</span></a>
         <a href="{% url 'accounting:dashboard' %}#outstanding-balances" class="alert-item alert-green"><i class="bi bi-check-circle-fill"></i><span>{% if finance_data_available %}{{ overdue_invoices }} رسوم متأخرة للمتابعة{% else %}لا توجد بيانات مالية معتمدة{% endif %}</span></a>
-        <a href="{% url 'dashboard:attendance_detail' %}" class="alert-item alert-blue"><i class="bi bi-calendar-event-fill"></i><span>{% if attendance_data_available %}{{ attendance_pending_sections }} سجلات حضور تحتاج المتابعة{% else %}سجلات الحضور غير معتمدة بعد{% endif %}</span></a>
+        <a href="{% url 'dashboard:attendance_detail' %}" class="alert-item alert-blue"><i class="bi bi-calendar-event-fill"></i><span>{% if attendance_data_available %}{{ attendance_pending_sections }} سجلات حضور تحتاج المتابعة{% else %}لم تُعتمد سجلات حضور الشعب اليوم{% endif %}</span></a>
         <a href="{% url 'dashboard:attendance_detail' %}" class="alert-more">عرض التفاصيل <i class="bi bi-chevron-left"></i></a>
       </div>
     </article>
@@ -114,7 +114,7 @@
       <table class="opal-dashboard-students-table">
         <tbody>
           <tr><th>الصف</th>{% for item in top_students_matrix %}<th>{{ item.grade.name }}</th>{% endfor %}</tr>
-          <tr><th>الأول</th>{% for item in top_students_matrix %}<td>{% for leader in item.leaders %}<strong>{{ leader.student.full_name }}</strong>{% if not forloop.last %}<span>و</span>{% endif %}{% empty %}<small>لا توجد نتائج</small>{% endfor %}{% if item.leaders %}<b>{{ item.leaders.0.average }}%</b>{% endif %}</td>{% endfor %}</tr>
+          <tr><th>الأول</th>{% for item in top_students_matrix %}<td>{% for leader in item.leaders %}<strong>{{ leader.student.full_name }}</strong>{% if not forloop.last %}<span>و</span>{% endif %}{% empty %}<small>لا توجد علامات رسمية</small>{% endfor %}{% if item.leaders %}<b>{{ item.leaders.0.average }}%</b>{% endif %}</td>{% endfor %}</tr>
         </tbody>
       </table>
     </div>
@@ -127,8 +127,47 @@
     </article>
   </section>
 
-  <details class="opal-dashboard-more" open aria-label="الانتظام وحالة المعلمين الآن">
-    <summary><span><i class="bi bi-activity"></i> الانتظام وحالة المعلمين الآن</span><i class="bi bi-chevron-down"></i></summary>
+  <details class="opal-dashboard-more" open aria-label="الانتظام وحالة المعلمين الآن" data-live-seconds="{{ opal_live_schedule.seconds_remaining|default_if_none:'' }}">
+    <summary>
+      <span><i class="bi bi-activity"></i> الانتظام وحالة المعلمين الآن</span>
+      <span class="opal-gold-clock" role="group" aria-label="الساعة الرسمية — {{ opal_time_zone_label }}">
+        <i class="bi bi-clock-fill" aria-hidden="true"></i>
+        <span><strong data-opal-official-clock="time">{{ opal_server_now|date:"H:i:s" }}</strong><small data-opal-official-clock="date">{{ opal_server_now|date:"Y-m-d" }}</small></span>
+        <small>{{ opal_time_zone_label }}</small>
+      </span>
+      <i class="bi bi-chevron-down"></i>
+    </summary>
+    {% if opal_live_schedule.grade_columns %}
+    <div class="opal-live-events-matrix-wrap mt-3" tabindex="0" role="region" aria-label="الأحداث الجارية للصفوف والشعب">
+      <table class="opal-live-events-matrix">
+        <thead>
+          <tr class="opal-live-grade-row">
+            <th class="opal-live-axis-cell" scope="col">الصف</th>
+            {% for column in opal_live_schedule.grade_columns %}
+              <th class="opal-live-grade-title" scope="colgroup" colspan="{{ column.section_count }}">{{ column.grade.name }}</th>
+            {% empty %}<th class="opal-live-grade-title" scope="col">—</th>{% endfor %}
+          </tr>
+          <tr class="opal-live-section-row">
+            <th class="opal-live-axis-cell" scope="col">الشعبة</th>
+            {% for column in opal_live_schedule.grade_columns %}{% for item in column.sections %}
+              <th class="opal-live-section-head" scope="col">{{ item.short_name }}</th>
+            {% endfor %}{% empty %}<th class="opal-live-section-head" scope="col">—</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="opal-live-event-row">
+            <th class="opal-live-axis-cell" scope="row">الحدث الجاري</th>
+            {% for column in opal_live_schedule.grade_columns %}{% for item in column.sections %}
+              <td>
+                <span class="opal-live-event-chip{% if item.state_code == 'break' or item.state_code == 'event' %} is-break{% endif %}"{% if item.subject_color %} data-opal-subject-color="{{ item.subject_color }}"{% endif %}>{{ item.label }}</span>
+                {% if item.meta %}<small class="opal-live-event-meta">{{ item.meta }}</small>{% endif %}
+              </td>
+            {% endfor %}{% empty %}<td><span class="opal-timetable-empty">لا يوجد حدث جارٍ</span></td>{% endfor %}
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
     <div class="opal-dashboard-more-grid">
       <article class="opal-dashboard-mini-panel">
         <header><h3>غياب الطلبة اليوم</h3><a href="{% url 'dashboard:attendance_detail' %}">التفاصيل</a></header>

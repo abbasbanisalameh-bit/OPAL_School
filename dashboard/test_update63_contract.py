@@ -11,6 +11,8 @@ class Update63ContractTests(SimpleTestCase):
         from pathlib import Path
         template = Path(__file__).parent / "templates" / "dashboard" / "home.html"
         content = template.read_text(encoding="utf-8")
-        self.assertIn("opal-fixed-manager-dashboard", content)
-        self.assertIn("no_recent_payment_students", content)
+        workflow = Path(__file__).parent / "workflow.py"
+        self.assertIn("opal-reference-dashboard", content)
+        self.assertIn("opal-dashboard-section", content)
+        self.assertIn("no_recent_payment_students", workflow.read_text(encoding="utf-8"))
         self.assertNotIn('id="attendanceTrendChart"', content)

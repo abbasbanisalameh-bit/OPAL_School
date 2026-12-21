@@ -213,6 +213,7 @@ def complete_password_reset(reset_request, new_password, *, ip_address=None, man
         account,
         title="تم تغيير كلمة المرور",
         body="تم تغيير كلمة مرور حسابك التعليمي. إذا لم تكن أنت، تواصل مع إدارة المنصة فورًا.",
+        action_url=reverse("learning_platform:security_activity"),
         dedupe_key=f"password-reset-completed:{locked.pk}",
     )
     return account
@@ -246,6 +247,7 @@ def reset_password_by_manager(account, raw_password, *, manager_label, ip_addres
         account,
         title="أعادت الإدارة ضبط كلمة المرور",
         body="استخدم كلمة المرور المؤقتة التي زودتك بها الإدارة ثم احتفظ بها بسرية.",
+        action_url=reverse("learning_platform:security_activity"),
         dedupe_key=f"manager-password-reset:{account.pk}:{account.auth_version}",
     )
     return account

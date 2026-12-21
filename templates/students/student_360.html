@@ -15,17 +15,18 @@
         <div class="text-muted">{{ student.student_number }} · {{ student.grade }}{% if student.section %} / {{ student.section }}{% endif %}</div>
         <div class="mt-2 d-flex flex-wrap gap-1">
           <span class="badge bg-{% if student.is_active %}success{% else %}secondary{% endif %}">{{ student.get_status_display }}</span>
-          <span class="badge bg-{{ finance.status_class }}">رسوم السنة الحالية: {{ finance.status_label }}</span>
+          {% if can_manage_financial_support %}<span class="badge bg-{{ finance.status_class }}">رسوم السنة الحالية: {{ finance.status_label }}</span>{% endif %}
           <span class="badge bg-{{ risk.class }}">مستوى المتابعة: {{ risk.label }}</span>{% if student_rank.available %}<span class="badge bg-info text-dark">الترتيب {{ student_rank.rank }} من {{ student_rank.class_count }}</span>{% endif %}
         </div>
       </div>
     </div>
     <div class="opal-compact-action-row opal-inline-r124-36">
       <a href="{% url 'students:student_update' student.pk %}" class="btn btn-warning"><i class="bi bi-pencil"></i> تعديل</a>
-      {% if current_registration %}<a href="{% url 'admissions:registration_receipt' current_registration.pk %}" target="_blank" class="btn btn-outline-primary"><i class="bi bi-card-checklist"></i> إيصال التسجيل</a>{% else %}<a href="{% url 'admissions:direct_registration' %}" class="btn btn-outline-primary"><i class="bi bi-card-checklist"></i> تسجيل</a>{% endif %}
-      <a href="{% url 'admissions:student_financial_record' student.pk %}" class="btn btn-primary"><i class="bi bi-wallet2"></i> السجل المالي</a>
+      <a href="{% url 'student_support:case_list' %}" class="btn btn-outline-success"><i class="bi bi-clipboard2-check"></i> مركز المتابعة</a>
+      {% if current_registration and can_manage_financial_support %}<a href="{% url 'admissions:registration_receipt' current_registration.pk %}" target="_blank" class="btn btn-outline-primary"><i class="bi bi-card-checklist"></i> إيصال التسجيل</a>{% elif not current_registration %}<a href="{% url 'admissions:direct_registration' %}" class="btn btn-outline-primary"><i class="bi bi-card-checklist"></i> تسجيل</a>{% endif %}
+      {% if can_manage_financial_support %}<a href="{% url 'admissions:student_financial_record' student.pk %}" class="btn btn-primary"><i class="bi bi-wallet2"></i> السجل المالي</a>
       <a href="{% url 'admissions:fee_payment_create' %}?student={{ student.pk }}" class="btn btn-success"><i class="bi bi-cash-coin"></i> سداد</a>
-      <a href="{% url 'admissions:previous_debt_payment' student.pk %}" class="btn btn-outline-danger"><i class="bi bi-clock-history"></i> المتبقيات السابقة</a>
+      <a href="{% url 'admissions:previous_debt_payment' student.pk %}" class="btn btn-outline-danger"><i class="bi bi-clock-history"></i> المتبقيات السابقة</a>{% endif %}
       {% if family %}<a href="{% url 'parent_portal:family_detail' family.pk %}" class="btn btn-outline-primary"><i class="bi bi-people-fill"></i> ولي الأمر</a>{% endif %}
       <a href="{% url 'academics:lifecycle_action' student_id=student.pk %}" class="btn btn-outline-secondary"><i class="bi bi-arrow-repeat"></i> حركة الطالب</a>
       <a href="{% url 'students:student_archive' student.pk %}" class="btn btn-outline-warning"><i class="bi bi-archive"></i> أرشفة</a>
@@ -35,7 +36,7 @@
   </div>
 </div>
 
-{% if previous_debt.has_debt %}
+{% if can_manage_financial_support and previous_debt.has_debt %}
 <div class="opal-previous-debt-alert mb-4" role="alert">
   <div><span class="opal-previous-debt-pulse">عليه متبقيات رسوم سابقة بقيمة {{ previous_debt.total|floatformat:2 }} د.أ عن {{ previous_debt.years_text }}</span></div>
   <a class="btn btn-danger btn-sm" href="{% url 'admissions:previous_debt_payment' student.pk %}"><i class="bi bi-cash-coin"></i> دفعة من متبقيات الرسوم السابقة</a>
@@ -44,16 +45,18 @@
 
 {% if alerts %}
 <div class="row g-2 mb-4">
-  {% for alert in alerts %}<div class="col-12 col-lg-6"><div class="alert alert-{{ alert.level }} mb-0 d-flex align-items-center gap-2"><i class="bi bi-exclamation-circle"></i><span>{{ alert.text }}</span></div></div>{% endfor %}
+  {% for alert in alerts %}{% if alert.key != 'fee_balance' or can_manage_financial_support %}<div class="col-12 col-lg-6"><div class="alert alert-{{ alert.level }} mb-0 d-flex align-items-center justify-content-between gap-2"><span class="d-flex align-items-center gap-2"><i class="bi bi-exclamation-circle"></i><span>{{ alert.text }}</span></span><a class="btn btn-sm btn-outline-dark text-nowrap" href="{% url 'student_support:case_create_from_alert' student.pk alert.key %}">فتح متابعة بشرية</a></div></div>{% endif %}{% endfor %}
 </div>
 {% endif %}
 
 <div class="opal-compact-metric-grid mb-4">
+  {% if can_manage_financial_support %}
   <div class="opal-card opal-compact-metric-card opal-finance-crystal opal-finance-crystal-fees"><span class="opal-metric-label">رسوم {{ current_enrollment.academic_year.name|default:"السنة الحالية" }}</span><strong class="opal-metric-value">{{ finance.total|floatformat:2 }}</strong></div>
   <div class="opal-card opal-compact-metric-card opal-finance-crystal opal-finance-crystal-paid"><span class="opal-metric-label">مدفوع السنة الحالية</span><strong class="opal-metric-value text-success">{{ finance.paid|floatformat:2 }}</strong></div>
   <div class="opal-card opal-compact-metric-card opal-finance-crystal opal-finance-crystal-remaining"><span class="opal-metric-label">متبقي السنة الحالية</span><strong class="opal-metric-value text-warning">{{ finance.remaining|floatformat:2 }}</strong></div>
   <div class="opal-card opal-compact-metric-card"><span class="opal-metric-label">متبقيات السنوات السابقة</span><strong class="opal-metric-value text-danger">{{ finance.previous_remaining|floatformat:2 }}</strong></div>
   <div class="opal-card opal-compact-metric-card"><span class="opal-metric-label">الإجمالي المطلوب</span><strong class="opal-metric-value">{{ finance.combined_remaining|floatformat:2 }}</strong></div>
+  {% endif %}
   <div class="opal-card opal-compact-metric-card"><span class="opal-metric-label">الحضور</span><strong class="opal-metric-value">{{ attendance_rate }}%</strong></div>
   <div class="opal-card opal-compact-metric-card"><span class="opal-metric-label">التحصيل</span><strong class="opal-metric-value">{{ percentage_average }}%</strong></div>
   <div class="opal-card opal-compact-metric-card"><span class="opal-metric-label">اكتمال البيانات</span><strong class="opal-metric-value">{{ data_completeness }}%</strong></div>
@@ -63,7 +66,7 @@
   <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#overview"><i class="bi bi-speedometer2"></i>الملخص</button></li>
   <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#activity"><i class="bi bi-clock-history"></i>سجل النشاط</button></li>
   <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#academic"><i class="bi bi-mortarboard-fill"></i>الأكاديمي</button></li>
-  <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#finance"><i class="bi bi-wallet2"></i>المالية</button></li>
+  {% if can_manage_financial_support %}<li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#finance"><i class="bi bi-wallet2"></i>المالية</button></li>{% endif %}
   <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#attendance"><i class="bi bi-calendar-check"></i>الحضور</button></li>
   <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#marks"><i class="bi bi-bar-chart-fill"></i>العلامات</button></li>
   <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#family"><i class="bi bi-people-fill"></i>ولي الأمر</button></li>
@@ -97,7 +100,7 @@
 
   <div class="tab-pane fade" id="academic"><div class="opal-card"><h4 class="fw-bold mb-3">السجل الأكاديمي</h4><div class="table-responsive"><table class="table align-middle"><thead><tr><th>العام</th><th>الصف</th><th>الشعبة</th><th>الحالة</th><th>تاريخ الالتحاق</th></tr></thead><tbody>{% for row in enrollments %}<tr><td>{{ row.academic_year }}</td><td>{{ row.grade|default:"-" }}</td><td>{{ row.section|default:"-" }}</td><td>{{ row.get_status_display }}</td><td>{{ row.joined_at|default:"-" }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-muted">لا يوجد سجل أكاديمي.</td></tr>{% endfor %}</tbody></table></div></div></div>
 
-  <div class="tab-pane fade" id="finance">
+  {% if can_manage_financial_support %}<div class="tab-pane fade" id="finance">
     <div class="opal-card mb-3">
       <div class="d-flex flex-wrap justify-content-between gap-2 mb-3"><h4 class="fw-bold mb-0">رسوم السنة الحالية — {{ current_enrollment.academic_year.name|default:"غير محددة" }}</h4><span class="badge bg-{{ finance.status_class }}">نسبة السداد الحالية {{ finance.payment_rate }}%</span></div>
       <div class="progress mb-3 opal-inline-r124-3"><div class="progress-bar" role="progressbar" data-opal-progress="{{ finance.payment_rate }}%"></div></div>
@@ -108,7 +111,7 @@
       <div class="table-responsive"><table class="table"><thead><tr><th>العام</th><th>البند</th><th>صافي الرسوم</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>{% for inv in previous_invoices %}<tr><td>{{ inv.academic_year.name }}</td><td>{{ inv.fee_category.name }}</td><td>{{ inv.net_amount|floatformat:2 }}</td><td>{{ inv.total_paid|floatformat:2 }}</td><td class="text-danger">{{ inv.remaining|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-muted">لا توجد رسوم من سنوات سابقة.</td></tr>{% endfor %}</tbody></table></div>
     </div>
     <div class="opal-card"><h4 class="fw-bold mb-3">آخر الدفعات</h4><div class="table-responsive"><table class="table"><thead><tr><th>الإيصال</th><th>التاريخ</th><th>الفترة المالية</th><th>المبلغ</th><th>قبل</th><th>بعد</th></tr></thead><tbody>{% for row in allocations %}<tr><td><a href="{% url 'admissions:fee_payment_receipt' row.fee_payment.pk %}">{{ row.fee_payment.receipt_number }}</a></td><td>{{ row.created_at|date:"Y-m-d" }}</td><td>{{ row.fee_payment.payment_period_label }}</td><td>{{ row.amount|floatformat:2 }}</td><td>{{ row.remaining_before|floatformat:2 }}</td><td>{{ row.remaining_after|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="6" class="text-center text-muted">لا توجد دفعات.</td></tr>{% endfor %}</tbody></table></div></div>
-  </div>
+  </div>{% endif %}
 
   <div class="tab-pane fade" id="attendance"><div class="opal-card"><div class="d-flex flex-wrap justify-content-between gap-2 mb-3"><h4 class="fw-bold mb-0">سجل الغياب والمغادرة</h4><span class="badge bg-primary">نسبة الانتظام {{ attendance_rate }}%</span></div><div class="d-flex flex-wrap gap-2 mb-3"><span class="badge bg-secondary">الأيام المحتسبة: {{ attendance_total }}</span><span class="badge bg-success">حاضر تلقائيًا: {{ attendance_counts.present|default:0 }}</span><span class="badge bg-danger">غائب: {{ attendance_counts.absent|default:0 }}</span><span class="badge bg-info text-dark">مغادر: {{ attendance_counts.departed|default:0 }}</span></div><p class="text-secondary small">الحضور لا يُخزن كسجل مستقل؛ يُشتق من سجلات الشعب المرسلة بعد طرح الغياب والمغادرة.</p><div class="table-responsive"><table class="table"><thead><tr><th>التاريخ</th><th>الحالة</th><th>ساعة المغادرة</th></tr></thead><tbody>{% for row in attendance_recent %}<tr><td>{{ row.date }}</td><td>{{ row.get_status_display }}</td><td>{{ row.departure_time|time:'H:i'|default:"-" }}</td></tr>{% empty %}<tr><td colspan="3" class="text-center text-muted">لا توجد حالات غياب أو مغادرة.</td></tr>{% endfor %}</tbody></table></div></div></div>
 

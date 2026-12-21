@@ -72,7 +72,10 @@ def monthly_evaluation_prompt_for_user(user, today=None):
     students = students_for_user(user)
     if family is None:
         return empty
-    rows = teachers_for_family_students(students)
+    rows = teachers_for_family_students(
+        students,
+        school=family.school if family.school_id else None,
+    )
     completed_ids = set(TeacherMonthlyEvaluation.objects.filter(
         family=family, period=period
     ).values_list("teacher_id", flat=True))

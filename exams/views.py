@@ -2,6 +2,7 @@ import csv
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,8 +11,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from enterprise_ops.permissions import is_management, management_required
-from enterprise_ops.services import audit, notify
+from enterprise_ops.services import audit, management_recipients, notify
+from parent_portal.notification_services import guardian_users_for_student
 from students.models import Student
+from student_support.services import support_access_scope, visible_students_for_scope
 
 from .forms import ExamCycleOpenForm, ExamForm
 from .models import Exam, ExamCycle, StudentMark
@@ -24,6 +27,16 @@ from .workflow import (
     resolve_report_year, save_exam_marks,
 )
 
+
+
+def _management_exam_scope(request):
+    scope = support_access_scope(request.user)
+    exams = Exam.objects.filter(academic_year__school=scope.school)
+    if scope.branch is not None:
+        exams = exams.filter(section__branch=scope.branch)
+    else:
+        exams = exams.filter(Q(section__isnull=True) | Q(section__branch__school=scope.school))
+    return scope, exams
 
 
 def _legacy_redirect(request, fragment=""):
@@ -43,9 +56,8 @@ def _legacy_redirect(request, fragment=""):
 def _notify_management_exam_submitted(exam):
     teacher_name = exam.teacher_assignment.teacher.full_name if exam.teacher_assignment_id else "المعلم"
     recipients = []
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    for user in User.objects.filter(Q(is_superuser=True) | Q(is_staff=True), is_active=True).distinct():
+    branch = exam.section.branch if exam.section_id else None
+    for user in management_recipients(school=exam.academic_year.school, branch=branch):
         notify(
             user,
             "علامات امتحان بحاجة إلى مراجعة",
@@ -62,11 +74,7 @@ def _notify_parents_exam_published(exam):
     students = Student.objects.filter(marks__exam=exam).distinct()
     sent = 0
     for student in students:
-        users = {}
-        for link in student.family_links.select_related("family__user").filter(is_active=True):
-            if link.family.user_id:
-                users[link.family.user_id] = link.family.user
-        for user in users.values():
+        for user in guardian_users_for_student(student, school=exam.academic_year.school):
             notify(
                 user,
                 "تم نشر نتيجة جديدة",
@@ -116,9 +124,10 @@ def exam_dashboard(request):
 
 @management_required
 def exam_cycle_center(request):
-    from admissions.services import active_school
-
-    school = active_school()
+    scope = support_access_scope(request.user)
+    if not scope.is_schoolwide:
+        raise PermissionDenied("فتح دورة الامتحانات يتطلب صلاحية على مستوى المدرسة.")
+    school = scope.school
     form = ExamCycleOpenForm(request.POST or None, school=school)
     if request.method == "POST" and form.is_valid():
         try:
@@ -149,7 +158,9 @@ def exam_cycle_center(request):
 @management_required
 @require_GET
 def exam_scope_options(request):
+    scope = support_access_scope(request.user)
     return JsonResponse(build_scope_options_payload(
+        access_scope=scope,
         year_id=request.GET.get("academic_year"),
         grade_id=request.GET.get("grade"),
         section_id=request.GET.get("section"),
@@ -158,11 +169,17 @@ def exam_scope_options(request):
 
 @management_required
 def exam_create(request):
+    scope = support_access_scope(request.user)
     initial = {}
     for field in ("academic_year", "semester", "grade", "section", "subject"):
         if request.GET.get(field):
             initial[field] = request.GET[field]
-    form = ExamForm(request.POST or None, initial=initial)
+    form = ExamForm(
+        request.POST or None,
+        initial=initial,
+        school=scope.school,
+        branch=scope.branch,
+    )
     if form.is_valid():
         exam = form.save(commit=False)
         exam.status = "open"
@@ -240,13 +257,14 @@ def exam_marks_bulk(request, exam_id):
 
 @login_required
 def exam_detail(request, exam_id):
-    exam = get_object_or_404(
-        Exam.objects.select_related(
-            "academic_year", "semester", "grade", "section", "subject", "approved_by",
-            "submitted_by", "teacher_assignment__teacher",
-        ),
-        pk=exam_id,
+    exam_queryset = Exam.objects.select_related(
+        "academic_year", "semester", "grade", "section", "subject", "approved_by",
+        "submitted_by", "teacher_assignment__teacher",
     )
+    if is_management(request.user):
+        _scope, allowed_exams = _management_exam_scope(request)
+        exam_queryset = exam_queryset.filter(pk__in=allowed_exams.values("pk"))
+    exam = get_object_or_404(exam_queryset, pk=exam_id)
     if not is_management(request.user):
         assignment = exam.teacher_assignment
         if assignment is None or assignment.teacher.user_id != request.user.pk:
@@ -297,7 +315,8 @@ def _queue_exam_marks_for_openemis(exam, user):
 @management_required
 @require_POST
 def exam_action(request, exam_id):
-    exam = get_object_or_404(Exam, pk=exam_id)
+    _scope, allowed_exams = _management_exam_scope(request)
+    exam = get_object_or_404(allowed_exams, pk=exam_id)
     if exam.academic_year.is_closed:
         messages.error(request, "العام الدراسي مغلق ولا يمكن تغيير حالة امتحاناته.")
         return redirect("exams:exam_detail", exam_id=exam.id)
@@ -371,7 +390,8 @@ def exam_action(request, exam_id):
     return redirect("exams:exam_detail", exam_id=exam.id)
 @management_required
 def exam_export_csv(request, exam_id):
-    exam = get_object_or_404(Exam, pk=exam_id)
+    _scope, allowed_exams = _management_exam_scope(request)
+    exam = get_object_or_404(allowed_exams, pk=exam_id)
     analytics = build_exam_detail_context(exam)["stats"]
     analytics["marks"] = list(exam.marks.select_related("student").order_by("-mark", "student__full_name"))
     response = HttpResponse(content_type="text/csv; charset=utf-8")
@@ -387,26 +407,42 @@ def exam_export_csv(request, exam_id):
 
 @management_required
 def student_record(request, student_id):
-    student = get_object_or_404(Student, pk=student_id)
-    return render(request, "exams/student_record.html", build_student_record_context(student))
+    scope = support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
+    return render(
+        request,
+        "exams/student_record.html",
+        build_student_record_context(student, school=scope.school, branch=scope.branch),
+    )
 
 
 @management_required
 def student_record_print(request, student_id):
-    student = get_object_or_404(Student, pk=student_id)
-    return render(request, "exams/student_record_print.html", build_student_record_context(student))
+    scope = support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
+    return render(
+        request,
+        "exams/student_record_print.html",
+        build_student_record_context(student, school=scope.school, branch=scope.branch),
+    )
 
 
 @management_required
 def exam_update(request, exam_id):
-    exam = get_object_or_404(Exam, pk=exam_id)
+    scope, allowed_exams = _management_exam_scope(request)
+    exam = get_object_or_404(allowed_exams, pk=exam_id)
     if exam.academic_year.is_closed:
         messages.error(request, "العام الدراسي مغلق ولا يمكن تعديل امتحاناته.")
         return redirect("exams:exam_detail", exam_id=exam.id)
     if exam.is_locked:
         messages.error(request, "الامتحان مقفل. افتحه أولًا قبل التعديل.")
         return redirect("exams:exam_detail", exam_id=exam.id)
-    form = ExamForm(request.POST or None, instance=exam)
+    form = ExamForm(
+        request.POST or None,
+        instance=exam,
+        school=scope.school,
+        branch=scope.branch,
+    )
     if form.is_valid():
         form.save()
         audit(request, "update", "exams.Exam", exam.pk, f"تعديل امتحان: {exam.name}")
@@ -417,7 +453,8 @@ def exam_update(request, exam_id):
 
 @management_required
 def exam_delete(request, exam_id):
-    exam = get_object_or_404(Exam, pk=exam_id)
+    _scope, allowed_exams = _management_exam_scope(request)
+    exam = get_object_or_404(allowed_exams, pk=exam_id)
     if exam.academic_year.is_closed:
         messages.error(request, "العام الدراسي مغلق ولا يمكن حذف امتحاناته التاريخية.")
         return redirect("exams:exam_detail", exam_id=exam.id)
@@ -435,32 +472,73 @@ def exam_delete(request, exam_id):
 
 @management_required
 def student_report_card(request, student_id):
-    student = get_object_or_404(Student, pk=student_id)
+    scope = support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
     return render(
         request,
         "exams/student_report_card.html",
-        build_student_report_card_context(student, year_id=request.GET.get("year")),
+        build_student_report_card_context(
+            student,
+            year_id=request.GET.get("year"),
+            school=scope.school,
+            branch=scope.branch,
+        ),
     )
 
 
 @management_required
+@require_POST
 def issue_student_report_card(request, student_id):
-    from documents.models import DocumentTemplate, IssuedDocument, StudentIssuedDocument
-    from documents.utils import generate_document_number
-    student = get_object_or_404(Student, pk=student_id)
-    enrollment = student.enrollments.select_related("academic_year").order_by("-academic_year__start_date").first()
+    from documents.models import DocumentTemplate
+    from documents.services.generation import create_issued_document
+    scope = support_access_scope(request.user)
+    student = get_object_or_404(visible_students_for_scope(scope), pk=student_id)
+    enrollments = student.enrollments.filter(
+        academic_year__school=scope.school
+    ).select_related("academic_year", "section__branch").order_by(
+        "-academic_year__start_date", "-pk"
+    )
+    if not scope.is_schoolwide:
+        enrollments = enrollments.filter(section__branch=scope.branch)
+    enrollment = enrollments.first()
     if not enrollment:
         messages.error(request, "لا يوجد قيد دراسي للطالب لإصدار الشهادة.")
         return redirect("exams:student_report_card", student_id=student.id)
-    report = build_student_report_card_context(student, year_id=enrollment.academic_year_id)["report"]
+    report = build_student_report_card_context(
+        student,
+        year_id=enrollment.academic_year_id,
+        school=scope.school,
+        branch=scope.branch,
+    )["report"]
     if not report["complete"]:
         messages.error(request, "لا يمكن إصدار الشهادة قبل اكتمال علامات الفصلين.")
         return redirect("exams:student_report_card", student_id=student.id)
-    number = generate_document_number()
     content = f"شهادة الطالب {student.full_name} - المعدل السنوي {report['annual_average']}%"
-    template = DocumentTemplate.objects.filter(document_type="report_card", is_active=True).first()
-    issued = IssuedDocument.objects.create(template=template, student=student, applicant_name=student.full_name, document_number=number, title="كشف علامات أكاديمي", content=content, issued_by=request.user)
-    StudentIssuedDocument.objects.get_or_create(student=student, issued_document=issued)
+    template = DocumentTemplate.objects.filter(
+        audience="student", document_type="report_card", is_active=True
+    ).first()
+    if template is None:
+        messages.error(request, "لا يوجد قالب نشط لإصدار كشف العلامات.")
+        return redirect("exams:student_report_card", student_id=student.id)
+    branch = (
+        scope.branch
+        if not scope.is_schoolwide
+        else (enrollment.section.branch if enrollment.section_id else None)
+    )
+    issued = create_issued_document(
+        school=scope.school,
+        branch=branch,
+        template=template,
+        student=student,
+        title="كشف علامات أكاديمي",
+        content=content,
+        payload={
+            "kind": "report_card",
+            "academic_year": enrollment.academic_year.name,
+            "annual_average": str(report["annual_average"]),
+        },
+        user=request.user,
+    )
     audit(request, "create", "documents.IssuedDocument", issued.pk, f"إصدار كشف علامات للطالب {student.full_name}")
-    messages.success(request, f"تم إصدار كشف العلامات برقم {number}.")
+    messages.success(request, f"تم إصدار كشف العلامات برقم {issued.document_number}.")
     return redirect("documents:document_detail", document_id=issued.id)

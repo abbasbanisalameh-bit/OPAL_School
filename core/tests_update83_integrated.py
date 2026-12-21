@@ -693,8 +693,16 @@ class PayrollAndAccessAcceptanceTests(TestCase):
         family = Family.objects.create(school=self.school, guardian_name="ولي الأمر")
         FamilyStudent.objects.create(family=family, student=student)
         fee = FeeCategory.objects.create(name="رسوم السياسة", amount=Decimal("50.00"))
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name="2025/2026 للسياسة",
+            start_date=date(2025, 9, 1),
+            end_date=date(2026, 6, 30),
+            is_current=True,
+        )
         StudentInvoice.objects.create(
             student=student,
+            academic_year=year,
             fee_category=fee,
             amount=Decimal("50.00"),
             due_date=date(2026, 7, 1),

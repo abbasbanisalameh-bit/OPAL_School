@@ -58,7 +58,9 @@ def _empty_day(day):
     }
 
 
-def build_school_attendance_period_snapshot(start_date, end_date, *, school=None, academic_year=None):
+def build_school_attendance_period_snapshot(
+    start_date, end_date, *, school=None, branch=None, academic_year=None
+):
     """Return authoritative daily metrics for an inclusive date range.
 
     A register is authoritative after submission, teacher lock or administrative
@@ -84,6 +86,8 @@ def build_school_attendance_period_snapshot(start_date, end_date, *, school=None
         register_qs = register_qs.filter(academic_year=academic_year)
     elif school is not None:
         register_qs = register_qs.filter(academic_year__school=school)
+    if branch is not None:
+        register_qs = register_qs.filter(section__branch=branch)
 
     registers = list(
         register_qs.values(
@@ -155,6 +159,8 @@ def build_school_attendance_period_snapshot(start_date, end_date, *, school=None
         exception_qs = exception_qs.filter(academic_year=academic_year)
     elif school is not None:
         exception_qs = exception_qs.filter(academic_year__school=school)
+    if branch is not None:
+        exception_qs = exception_qs.filter(section__branch=branch)
 
     for row in exception_qs.values(
         "student_id",
@@ -218,7 +224,9 @@ def build_school_attendance_period_snapshot(start_date, end_date, *, school=None
     }
 
 
-def build_student_attendance_summaries(students, *, start_date=None, end_date=None):
+def build_student_attendance_summaries(
+    students, *, start_date=None, end_date=None, school=None, branch=None
+):
     """Build attendance summaries for many students without N+1 queries.
 
     The rate denominator is the union of authoritative register dates and any
@@ -230,11 +238,16 @@ def build_student_attendance_summaries(students, *, start_date=None, end_date=No
         return {}
 
     student_ids = [student.pk for student in students]
+    enrollment_qs = Enrollment.objects.filter(
+        student_id__in=student_ids,
+        section__isnull=False,
+    )
+    if school is not None:
+        enrollment_qs = enrollment_qs.filter(academic_year__school=school)
+    if branch is not None:
+        enrollment_qs = enrollment_qs.filter(section__branch=branch)
     enrollment_rows = list(
-        Enrollment.objects.filter(
-            student_id__in=student_ids,
-            section__isnull=False,
-        ).values(
+        enrollment_qs.values(
             "student_id",
             "academic_year_id",
             "academic_year__start_date",
@@ -253,6 +266,10 @@ def build_student_attendance_summaries(students, *, start_date=None, end_date=No
             section_id__in=section_ids,
             academic_year_id__in=year_ids,
         ).filter(VALID_REGISTER_Q)
+        if school is not None:
+            register_qs = register_qs.filter(academic_year__school=school)
+        if branch is not None:
+            register_qs = register_qs.filter(section__branch=branch)
         if start_date is not None:
             register_qs = register_qs.filter(date__gte=start_date)
         if end_date is not None:
@@ -289,6 +306,10 @@ def build_student_attendance_summaries(students, *, start_date=None, end_date=No
         student_id__in=student_ids,
         status__in=["absent", "departed"],
     )
+    if school is not None:
+        exception_qs = exception_qs.filter(academic_year__school=school)
+    if branch is not None:
+        exception_qs = exception_qs.filter(section__branch=branch)
     if start_date is not None:
         exception_qs = exception_qs.filter(date__gte=start_date)
     if end_date is not None:
@@ -331,16 +352,25 @@ def build_student_attendance_summaries(students, *, start_date=None, end_date=No
     return result
 
 
-def build_student_attendance_snapshot(student, *, start_date=None, end_date=None, recent_limit=60):
+def build_student_attendance_snapshot(
+    student, *, start_date=None, end_date=None, recent_limit=60, school=None, branch=None
+):
     summary = build_student_attendance_summaries(
         [student],
         start_date=start_date,
         end_date=end_date,
+        school=school,
+        branch=branch,
     )[student.pk]
     recent_qs = Attendance.objects.filter(
         student=student,
         status__in=["absent", "departed"],
-    ).order_by("-date")
+    )
+    if school is not None:
+        recent_qs = recent_qs.filter(academic_year__school=school)
+    if branch is not None:
+        recent_qs = recent_qs.filter(section__branch=branch)
+    recent_qs = recent_qs.order_by("-date")
     if start_date is not None:
         recent_qs = recent_qs.filter(date__gte=start_date)
     if end_date is not None:

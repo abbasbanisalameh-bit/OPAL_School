@@ -1,4 +1,5 @@
 {% extends "base/base.html" %}
+{% load static %}
 
 {% block page_title %}مخطط الاحتراق{% endblock %}
 {% block page_subtitle %}متابعة احتراق مهام السبرنت{% endblock %}
@@ -19,7 +20,7 @@
   <canvas id="burndownChart" height="120"></canvas>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}?v=opal-chart-r162"></script>
 <script>
 const labels = {{ labels|safe }};
 const ideal = {{ ideal|safe }};
